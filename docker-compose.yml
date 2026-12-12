@@ -1,0 +1,27 @@
+
+services:
+  db:
+    image: postgres:17.11
+    container_name: finex_ezz_db
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
+    ports:
+      - "5433:5432"
+
+    volumes:
+      - finex_ezz_data:/var/lib/postgresql/data
+      - ./database/backups:/backups:ro
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ezz_finex_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  finex_ezz_data:

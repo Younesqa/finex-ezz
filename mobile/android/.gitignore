@@ -1,0 +1,13 @@
+
+.gradle/
+captures/
+local.properties
+
+# Generated files
+GeneratedPluginRegistrant.java
+.cxx/
+
+# Signing keys - never commit
+key.properties
+**/*.keystore
+**/*.jks
