@@ -5,6 +5,7 @@ from sqlalchemy import (
     BigInteger,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     String,
     func,
@@ -18,6 +19,12 @@ class RefreshToken(Base):
     __tablename__ = "auth_refresh_tokens"
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["session_id", "user_id"],
+            ["auth_sessions.session_id", "auth_sessions.user_id"],
+            name="fk_auth_refresh_tokens_session_user",
+            ondelete="CASCADE",
+        ),
         Index(
             "idx_auth_refresh_tokens_session",
             "session_id",
@@ -37,7 +44,6 @@ class RefreshToken(Base):
 
     session_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("auth_sessions.session_id", ondelete="CASCADE"),
         nullable=False,
     )
 

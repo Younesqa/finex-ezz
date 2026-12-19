@@ -10,7 +10,18 @@ from app.models.refresh_token import RefreshToken
 from app.models.auth_session import AuthSession
 
 SESSION_MAX_AGE_DAYS = 30
+SESSION_MAX_AGE_DAYS_WITHOUT_REMEMBER = 1
 REFRESH_TOKEN_EXPIRE_DAYS = 30
+
+
+def _as_utc(value: datetime) -> datetime:
+    # PostgreSQL returns timezone-aware values; SQLite-based unit tests may
+    # return naive values despite DateTime(timezone=True).
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def _is_expired(expires_at: datetime, now: datetime) -> bool:
+    return _as_utc(expires_at) <= now
 
 
 class RefreshTokenReuseError(Exception):
@@ -30,6 +41,11 @@ def revoke_session(
     session: AuthSession,
     now: datetime,
 ) -> None:
+    """Revoke a session whose row is already locked by the caller.
+
+    All session-scoped mutations lock AuthSession before any RefreshToken row.
+    Keeping this helper lock-free avoids introducing a reverse lock order.
+    """
     session.revoked_at = now
 
     db.execute(
@@ -45,6 +61,7 @@ def revoke_session(
 def create_auth_session(
     db: Session,
     user: User,
+    max_age_days: int = SESSION_MAX_AGE_DAYS,
 ) -> AuthSession:
     now = datetime.now(timezone.utc)
 
@@ -52,7 +69,7 @@ def create_auth_session(
         user_id=user.user_id,
         created_at=now,
         last_activity_at=now,
-        expires_at=now + timedelta(days=SESSION_MAX_AGE_DAYS),
+        expires_at=now + timedelta(days=max_age_days),
     )
 
     db.add(session)
@@ -78,26 +95,17 @@ def create_refresh_token(
         .with_for_update()
     ).scalar_one_or_none()
 
-    if session is None or session.revoked_at is not None or session.expires_at <= now:
+    if session is None or session.revoked_at is not None or _is_expired(session.expires_at, now):
         raise ValueError("Invalid or expired session")
 
     token_expiry = min(
         now + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS),
-        session.expires_at,
+        _as_utc(session.expires_at),
     )
 
     raw_token = generate_refresh_token()
 
-    refresh_token = RefreshToken(
-        user_id=user.user_id,
-        session_id=session.session_id,
-        token_hash=hash_refresh_token(raw_token),
-        expires_at=token_expiry,
-    )
-
-    db.add(refresh_token)
-    db.flush()
-
+    previous_token = None
     if replaced_token_id is not None:
         previous_token = db.execute(
             select(RefreshToken)
@@ -109,9 +117,21 @@ def create_refresh_token(
             previous_token is None
             or previous_token.revoked_at is not None
             or previous_token.session_id != session.session_id
+            or previous_token.user_id != user.user_id
         ):
             raise ValueError("Previous refresh token is invalid")
 
+    refresh_token = RefreshToken(
+        user_id=user.user_id,
+        session_id=session.session_id,
+        token_hash=hash_refresh_token(raw_token),
+        expires_at=token_expiry,
+    )
+
+    db.add(refresh_token)
+    db.flush()
+
+    if previous_token is not None:
         previous_token.revoked_at = now
         previous_token.replaced_by_token_id = refresh_token.token_id
 
@@ -123,28 +143,47 @@ def rotate_refresh_token(
     raw_token: str,
 ) -> tuple[User, str, int]:
     token_hash = hash_refresh_token(raw_token)
-
-    statement = (
-        select(RefreshToken)
-        .where(RefreshToken.token_hash == token_hash)
-        .with_for_update()
-    )
-
-    stored_token = db.execute(statement).scalar_one_or_none()
     now = datetime.now(timezone.utc)
 
-    if stored_token is None:
+    # Discover the owning session without taking a token lock. Every writer
+    # then locks the session first and token rows second, including logout and
+    # reuse revocation. Re-read and verify the token after acquiring both locks.
+    token_identity = db.execute(
+        select(
+            RefreshToken.token_id,
+            RefreshToken.session_id,
+            RefreshToken.user_id,
+        ).where(RefreshToken.token_hash == token_hash)
+    ).one_or_none()
+
+    if token_identity is None:
+        raise ValueError("Invalid or expired refresh token")
+
+    session = db.execute(
+        select(AuthSession)
+        .where(AuthSession.session_id == token_identity.session_id)
+        .with_for_update()
+    ).scalar_one_or_none()
+
+    stored_token = db.execute(
+        select(RefreshToken)
+        .where(
+            RefreshToken.token_id == token_identity.token_id,
+            RefreshToken.token_hash == token_hash,
+        )
+        .with_for_update()
+    ).scalar_one_or_none()
+
+    if (
+        stored_token is None
+        or stored_token.session_id != token_identity.session_id
+        or stored_token.user_id != token_identity.user_id
+    ):
         raise ValueError("Invalid or expired refresh token")
 
     # Detect reuse of a token that was previously rotated.
     if stored_token.revoked_at is not None:
         if stored_token.replaced_by_token_id is not None:
-            session = db.execute(
-                select(AuthSession)
-                .where(AuthSession.session_id == stored_token.session_id)
-                .with_for_update()
-            ).scalar_one_or_none()
-
             if session is not None:
                 if session.revoked_at is None:
                     revoke_session(db, session, now)
@@ -156,20 +195,14 @@ def rotate_refresh_token(
 
         raise ValueError("Invalid or expired refresh token")
 
-    if stored_token.expires_at <= now:
+    if _is_expired(stored_token.expires_at, now):
         raise ValueError("Invalid or expired refresh token")
-
-    session = db.execute(
-        select(AuthSession)
-        .where(AuthSession.session_id == stored_token.session_id)
-        .with_for_update()
-    ).scalar_one_or_none()
 
     if (
         session is None
         or session.user_id != stored_token.user_id
         or session.revoked_at is not None
-        or session.expires_at <= now
+        or _is_expired(session.expires_at, now)
     ):
         raise ValueError("Invalid or expired session")
 

@@ -13,9 +13,9 @@ from app.repositories.auth_repository import get_user_by_username
 bearer_scheme = HTTPBearer()
 
 
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    db: Session = Depends(get_db),
+def _get_authenticated_user(
+    credentials: HTTPAuthorizationCredentials,
+    db: Session,
 ) -> User:
     token = credentials.credentials
 
@@ -68,15 +68,39 @@ def get_current_user(
 
     auth_session = db.get(AuthSession, session_id)
 
+    expires_at = auth_session.expires_at if auth_session is not None else None
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
     if (
         auth_session is None
         or auth_session.user_id != user.user_id
         or auth_session.revoked_at is not None
-        or auth_session.expires_at <= datetime.now(timezone.utc)
+        or expires_at <= datetime.now(timezone.utc)
     ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session is invalid or expired",
         )
 
+    return user
+
+
+def get_authenticated_user(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    return _get_authenticated_user(credentials, db)
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    user = _get_authenticated_user(credentials, db)
+    if getattr(user, "must_change_password", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Password change required",
+        )
     return user

@@ -95,6 +95,22 @@ class AccessTokenSessionTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             get_current_user(self.credentials(), FakeDB(inactive, self.session))
 
+    def test_forced_password_change_blocks_normal_api_access(self):
+        forced_change = SimpleNamespace(
+            **{**vars(self.user), "must_change_password": True}
+        )
+        with self.assertRaises(HTTPException) as response:
+            get_current_user(
+                self.credentials(),
+                FakeDB(forced_change, self.session),
+            )
+
+        self.assertEqual(response.exception.status_code, 403)
+        self.assertEqual(
+            response.exception.detail,
+            "Password change required",
+        )
+
     def test_manager_and_employee_role_checks_use_database_user(self):
         self.assertIs(require_employee(current_user=self.user), self.user)
         with self.assertRaises(HTTPException):

@@ -7,6 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     Index,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -18,6 +19,11 @@ class AuthSession(Base):
     __tablename__ = "auth_sessions"
 
     __table_args__ = (
+        UniqueConstraint(
+            "session_id",
+            "user_id",
+            name="uq_auth_sessions_session_user",
+        ),
         CheckConstraint(
             "expires_at > created_at",
             name="chk_auth_session_expiry",

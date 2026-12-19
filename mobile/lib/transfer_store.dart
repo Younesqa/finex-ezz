@@ -4,8 +4,9 @@ class TransferRecord {
   final String number, sender, recipient, senderCity, recipientCity;
   final String recipientPhone, currency, notes, method;
   final double amount, fee;
+  final String? receivingBranchId, receivingBranchName;
   final DateTime createdAt;
-  const TransferRecord({required this.number, required this.sender, required this.recipient, required this.senderCity, required this.recipientCity, required this.recipientPhone, required this.currency, required this.notes, required this.method, required this.amount, required this.fee, required this.createdAt});
+  const TransferRecord({required this.number, required this.sender, required this.recipient, required this.senderCity, required this.recipientCity, required this.recipientPhone, required this.currency, required this.notes, required this.method, this.receivingBranchId, this.receivingBranchName, required this.amount, required this.fee, required this.createdAt});
   double get total => amount + fee;
 }
 

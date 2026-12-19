@@ -19,6 +19,12 @@ import 'users_screen.dart';
 import 'reports_screen.dart';
 import 'transfer_store.dart';
 import 'currency_predictions_screen.dart';
+import 'ai_anomalies_screen.dart';
+import 'my_attendance_screen.dart';
+import 'settings_screen.dart';
+import 'services/api_client.dart';
+import 'services/auth_service.dart';
+import 'services/cashbox_service.dart';
 
 const navy = Color(0xFF001329);
 const gold = Color(0xFFFFB900);
@@ -35,10 +41,45 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int selectedIndex = 0;
   Map<String, ExchangeRateEntry> currentRates = {};
 
+  final CashboxService _cashboxService = CashboxService();
+  List<Map<String, dynamic>> cashboxBalances = [];
+  bool isLoadingBalances = true;
+  String? balancesError;
+  bool _isLoggingOut = false;
+
   @override
   void initState() {
     super.initState();
     refreshRates();
+    refreshBalances();
+  }
+
+  Future<void> refreshBalances() async {
+    if (mounted) {
+      setState(() {
+        isLoadingBalances = true;
+        balancesError = null;
+      });
+    }
+    try {
+      final balances = await _cashboxService.getBalances();
+      if (!mounted) return;
+      setState(() {
+        cashboxBalances = balances;
+        isLoadingBalances = false;
+      });
+    } on SessionExpired {
+      // MaterialApp في main.dart يتولى العودة لشاشة الدخول.
+      return;
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        balancesError = e is ApiClientException
+            ? e.message
+            : e.toString().replaceFirst('Exception: ', '');
+        isLoadingBalances = false;
+      });
+    }
   }
 
   Future<void> refreshRates() async {
@@ -78,6 +119,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  void openMyAttendance() {
+    Navigator.push(context, MaterialPageRoute(
+      builder: (_) => const MyAttendanceScreen(),
+    ));
+  }
+
   void openCustomersMenu() {
     Navigator.push(
       context,
@@ -99,23 +146,85 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _logout() async {
     Navigator.pop(context);
-    final confirmed = await showDialog<bool>(
+    final choice = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('تأكيد تسجيل الخروج'),
-        content: const Text('هل تريد تسجيل الخروج والعودة إلى شاشة اسم المستخدم وكلمة المرور؟'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('إلغاء')),
-          ElevatedButton(onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('تسجيل الخروج')),
-        ],
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('تسجيل الخروج'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('يرجى تحديد نوع الخروج'),
+              const SizedBox(height: 16),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(dialogContext, 'temporary'),
+                child: const Text('تسجيل خروج مؤقت'),
+              ),
+              const Text('لا يتم إنهاء الدوام.'),
+              const SizedBox(height: 16),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+                onPressed: () => Navigator.pop(dialogContext, 'checkout'),
+                child: const Text('إنهاء الدوام وتسجيل الخروج'),
+              ),
+              const Text('يتطلب تسجيل الانصراف والتحقق من إغلاق الصندوق إن وجد.'),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء')),
+          ],
+        ),
       ),
     );
-    if (!mounted || confirmed != true) return;
+    if (!mounted || choice == null) return;
+    if (choice == 'checkout') {
+      // TODO Backend: verify cashbox closure, persist checkout and revoke
+      // the session only after successful server confirmation.
+      openMyAttendance();
+      return;
+    }
+    if (choice != 'temporary') return;
+    await _signOutAndReturnToLogin();
+  }
+
+  Future<void> _signOutAndReturnToLogin() async {
+    if (_isLoggingOut) return;
+    _isLoggingOut = true;
+    final messenger = ScaffoldMessenger.of(context);
+    var result = const LogoutResult(
+      serverAcknowledged: false,
+      localCredentialsCleared: false,
+    );
+    try {
+      result = await AuthService().logout();
+    } catch (_) {
+      // يُمسح الدخول محلياً حتى لو تعذر الاتصال بالخادم.
+    }
     FinExSession.clear();
+    if (!mounted) return;
+
     Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
+      MaterialPageRoute<void>(
+        settings: const RouteSettings(name: LoginScreen.routeName),
+        builder: (_) => const LoginScreen(),
+      ),
+      (_) => false,
+    );
+
+    final base = result.serverAcknowledged
+        ? 'تم تسجيل الخروج.'
+        : 'تم تسجيل الخروج محلياً؛ تعذر تأكيد الخروج من الخادم.';
+    messenger.showSnackBar(SnackBar(
+      content: Text(
+        result.localCredentialsCleared
+            ? base
+            : '$base تعذر مسح بعض بيانات الدخول المحلية.',
+        textDirection: TextDirection.rtl,
+      ),
+    ));
   }
 
   void _openCashboxClosing() {
@@ -153,23 +262,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
         Expanded(child: ListView(children: [
           _drawerTile('الإعدادات', Icons.settings_outlined,
-            () => _drawerOpen(const UsersScreen())),
+            () => _drawerOpen(const SettingsScreen())),
           _drawerTile('حركات الصرافة', Icons.currency_exchange,
             () => _drawerOpen(const ExchangeScreen(isQuick: true))),
-          _drawerTile('العملات', Icons.monetization_on_outlined,
-            () { Navigator.pop(context); openRates(); }),
           _drawerTile('الخزنة والصناديق', Icons.account_balance_wallet_outlined,
             () => _drawerOpen(const VaultCashboxesScreen())),
           _drawerTile('الزبائن', Icons.people_outline,
             () => _drawerOpen(const CustomersMenuScreen())),
-          _drawerTile('شركات الصرافة', Icons.business_outlined,
-            () => _drawerComingSoon('شركات الصرافة')),
           _drawerTile('المالية', Icons.account_balance_outlined,
             () => _drawerOpen(const FinanceScreen())),
-          _drawerTile('وحدات قاعدة البيانات', Icons.account_tree_outlined,
-            () => _drawerOpen(const DatabaseModulesScreen())),
+          if (FinExSession.isManager)
+            _drawerTile('وحدات قاعدة البيانات', Icons.account_tree_outlined,
+              () => _drawerOpen(const DatabaseModulesScreen())),
           _drawerTile('التقارير', Icons.bar_chart_outlined,
             () => _drawerOpen(const ReportsScreen())),
+          _drawerTile('تنبيهات الذكاء الاصطناعي', Icons.shield_outlined,
+            () => _drawerOpen(const AiAnomaliesScreen())),
           _drawerTile('توقع أسعار العملات', Icons.trending_up,
             () => _drawerOpen(const CurrencyPredictionsScreen())),
           const Divider(height: 24),
@@ -196,6 +304,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (index == 3) {
       Navigator.push(context, MaterialPageRoute(
         builder: (_) => const ReportsScreen(),
+      ));
+      return;
+    }
+
+    if (index == 4) {
+      Navigator.push(context, MaterialPageRoute(
+        builder: (_) => const CurrencyPredictionsScreen(),
       ));
       return;
     }
@@ -242,19 +357,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const Text('أرصدة الصندوق حسب العملة', textAlign: TextAlign.right,
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: navy)),
             const SizedBox(height: 10),
-            Row(children: [
-              Expanded(child: _currencyBalanceCard('USD', 'دولار')),
-              const SizedBox(width: 6),
-              Expanded(child: _currencyBalanceCard('JOD', 'دينار')),
-              const SizedBox(width: 6),
-              Expanded(child: _currencyBalanceCard('ILS', 'شيكل')),
-            ]),
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text('الأرصدة المعروضة صفرية تجريبية وليست أرصدة حقيقية؛ يتم تحميل الأرصدة الفعلية من الخادم لاحقاً.',
-                textAlign: TextAlign.right,
-                style: TextStyle(fontSize: 11, color: Colors.black54)),
-            ),
+            if (isLoadingBalances)
+              const Center(child: Padding(
+                padding: EdgeInsets.all(20),
+                child: CircularProgressIndicator(),
+              ))
+            else if (balancesError != null)
+              Column(children: [
+                Text(balancesError!, textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.red)),
+                TextButton.icon(
+                  onPressed: refreshBalances,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('إعادة المحاولة'),
+                ),
+              ])
+            else ...[
+              Row(children: [
+                Expanded(child: _currencyBalanceCard('USD', 'دولار')),
+                const SizedBox(width: 6),
+                Expanded(child: _currencyBalanceCard('JOD', 'دينار')),
+                const SizedBox(width: 6),
+                Expanded(child: _currencyBalanceCard('ILS', 'شيكل')),
+              ]),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: refreshBalances,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('تحديث الأرصدة'),
+                ),
+              ),
+            ],
             const SizedBox(height: 26),
 
             Row(
@@ -337,15 +471,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
             Row(
               children: [
                 actionCard(
-                  'الصندوق النقدي',
-                  Icons.account_balance_wallet_outlined,
-                  Colors.red,
-                ),
-                actionCard(
                   'الزبائن',
                   Icons.people_alt_outlined,
                   Colors.grey,
                   onTap: openCustomersMenu,
+                ),
+                actionCard(
+                  'دوامي',
+                  Icons.access_time_filled_outlined,
+                  Colors.deepPurple,
+                  onTap: openMyAttendance,
                 ),
               ],
             ),
@@ -413,8 +548,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             label: 'التقارير',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.more_horiz),
-            label: 'المزيد',
+            icon: Icon(Icons.trending_up),
+            label: 'توقع أسعار العملات',
           ),
         ],
       ),
@@ -422,6 +557,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _currencyBalanceCard(String code, String label) {
+    final currency = cashboxBalances.firstWhere(
+      (item) => item['currency_code'] == code,
+      orElse: () => <String, dynamic>{},
+    );
+    final balance = currency['balance'];
+    final formatted = balance == null
+        ? '—'
+        : (double.tryParse(balance.toString()) ?? 0).toStringAsFixed(2);
+
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 4),
       decoration: BoxDecoration(
@@ -432,8 +576,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Text(code, style: const TextStyle(color: Colors.white,
           fontSize: 13, fontWeight: FontWeight.bold)),
         const SizedBox(height: 5),
-        const FittedBox(fit: BoxFit.scaleDown,
-          child: Text('—', style: TextStyle(color: Colors.white,
+        FittedBox(fit: BoxFit.scaleDown,
+          child: Text(formatted, style: const TextStyle(color: Colors.white,
             fontSize: 19, fontWeight: FontWeight.bold))),
         const SizedBox(height: 3),
         Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11)),

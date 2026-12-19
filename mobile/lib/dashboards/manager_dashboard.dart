@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+
 import '../services/auth_service.dart';
+import '../audit_logs_screen.dart';
+import '../password_reset_requests_screen.dart';
 import '../transfers_menu.dart';
 import '../outgoing_transfer_screen.dart';
 import '../incoming_transfer_screen.dart';
@@ -24,30 +27,38 @@ import '../services/cashbox_service.dart';
 const navy = Color(0xFF001329);
 const gold = Color(0xFFFFB900);
 
+@visibleForTesting
+String? formatCashboxBalance(Object? balance) {
+  if (balance is! num && balance is! String) return null;
+  final parsed = double.tryParse(balance.toString());
+  if (parsed == null || !parsed.isFinite) return null;
+  return parsed.toStringAsFixed(2);
+}
+
 class ManagerDashboard extends StatefulWidget {
   const ManagerDashboard({super.key});
 
   @override
-  State<ManagerDashboard> createState() =>
-      _ManagerDashboardState();
+  State<ManagerDashboard> createState() => _ManagerDashboardState();
 }
 
 class _ManagerDashboardState extends State<ManagerDashboard> {
   int selectedIndex = 0;
+  bool _isLoggingOut = false;
   Map<String, ExchangeRateEntry> currentRates = {};
 
-final CashboxService _cashboxService = CashboxService();
+  final CashboxService _cashboxService = CashboxService();
 
-List<Map<String, dynamic>> cashboxBalances = [];
-bool isLoadingBalances = true;
-String? balancesError;
+  List<Map<String, dynamic>> cashboxBalances = [];
+  bool isLoadingBalances = true;
+  String? balancesError;
 
   @override
-void initState() {
-  super.initState();
-  refreshRates();
-  refreshBalances();
-}
+  void initState() {
+    super.initState();
+    refreshRates();
+    refreshBalances();
+  }
 
   Future<void> refreshRates() async {
     final loaded = await ExchangeRatesStore.load();
@@ -55,45 +66,44 @@ void initState() {
   }
 
   Future<void> refreshBalances() async {
-  if (mounted) {
-    setState(() {
-      isLoadingBalances = true;
-      balancesError = null;
-    });
+    if (mounted) {
+      setState(() {
+        isLoadingBalances = true;
+        balancesError = null;
+      });
+    }
+
+    try {
+      final balances = await _cashboxService.getBalances();
+
+      if (!mounted) return;
+
+      setState(() {
+        cashboxBalances = balances;
+        isLoadingBalances = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        balancesError = e.toString().replaceFirst('Exception: ', '');
+        isLoadingBalances = false;
+      });
+    }
   }
-
-  try {
-    final balances = await _cashboxService.getBalances();
-
-    if (!mounted) return;
-
-    setState(() {
-      cashboxBalances = balances;
-      isLoadingBalances = false;
-    });
-  } catch (e) {
-    if (!mounted) return;
-
-    setState(() {
-      balancesError = e.toString().replaceFirst('Exception: ', '');
-      isLoadingBalances = false;
-    });
-  }
-}
 
   Future<void> openRates() async {
-    await Navigator.push(context,
-        MaterialPageRoute(builder: (_) => const ExchangeRatesScreen()));
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ExchangeRatesScreen()),
+    );
     if (mounted) await refreshRates();
   }
-
 
   void openOutgoingTransfer() {
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => const OutgoingTransferScreen(),
-      ),
+      MaterialPageRoute(builder: (_) => const OutgoingTransferScreen()),
     );
   }
 
@@ -107,13 +117,18 @@ void initState() {
   void openExchangeMenu() {
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => const ExchangeScreen(isQuick: true),
-      ),
+      MaterialPageRoute(builder: (_) => const ExchangeScreen(isQuick: true)),
     );
   }
 
   void openCustomersMenu() {
+    if (!FinExSession.hasPermission('view_customers') &&
+        !FinExSession.hasPermission('manage_customers')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ليس لديك صلاحية لعرض الزبائن.')),
+      );
+      return;
+    }
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const CustomersMenuScreen()),
@@ -127,64 +142,101 @@ void initState() {
 
   void _drawerComingSoon(String section) {
     Navigator.pop(context);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text('قسم $section سيتم تفعيله بعد تجهيز شاشته وربطه بالنظام.'),
-    ));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'قسم $section سيتم تفعيله بعد تجهيز شاشته وربطه بالنظام.',
+        ),
+      ),
+    );
   }
 
   Future<void> _logout() async {
-  Navigator.pop(context);
+    if (_isLoggingOut) return;
+    setState(() => _isLoggingOut = true);
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.pop(context);
 
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: const Text('تأكيد تسجيل الخروج'),
-      content: const Text(
-        'هل تريد تسجيل الخروج والعودة إلى شاشة اسم المستخدم وكلمة المرور؟',
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('تأكيد تسجيل الخروج'),
+        content: const Text(
+          'هل تريد تسجيل الخروج والعودة إلى شاشة اسم المستخدم وكلمة المرور؟',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('تسجيل الخروج'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('إلغاء'),
-        ),
-        ElevatedButton(
-          onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('تسجيل الخروج'),
-        ),
-      ],
-    ),
-  );
+    );
 
-  if (!mounted || confirmed != true) return;
+    if (!mounted) return;
+    if (confirmed != true) {
+      setState(() => _isLoggingOut = false);
+      return;
+    }
 
-  try {
-    await AuthService().logout();
-  } catch (_) {
-    // مسح الجلسة المحلية حتى لو تعذر الاتصال بالخادم.
+    var result = const LogoutResult(
+      serverAcknowledged: false,
+      localCredentialsCleared: false,
+    );
+    try {
+      result = await AuthService().logout();
+    } catch (_) {
+      // مسح الجلسة المحلية حتى لو تعذر الاتصال بالخادم.
+    }
+
+    FinExSession.clear();
+
+    if (!mounted) return;
+
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        settings: const RouteSettings(name: LoginScreen.routeName),
+        builder: (_) => const LoginScreen(),
+      ),
+      (_) => false,
+    );
+
+    final message = result.serverAcknowledged
+        ? 'Signed out locally; the server acknowledged the logout request.'
+        : 'Signed out locally; server logout could not be confirmed.';
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          result.localCredentialsCleared
+              ? message
+              : '$message Local credentials could not all be cleared.',
+        ),
+      ),
+    );
   }
-
-  FinExSession.clear();
-
-  if (!mounted) return;
-
-  Navigator.of(context).pushAndRemoveUntil(
-    MaterialPageRoute(
-      builder: (_) => const LoginScreen(),
-    ),
-    (_) => false,
-  );
-}
 
   void _openCashboxClosing() {
     _drawerOpen(const CashboxClosingScreen());
   }
 
-  Widget _drawerTile(String title, IconData icon, VoidCallback onTap,
-      {bool danger = false}) => ListTile(
+  Widget _drawerTile(
+    String title,
+    IconData icon,
+    VoidCallback onTap, {
+    bool danger = false,
+  }) => ListTile(
     leading: Icon(icon, color: danger ? Colors.red.shade700 : navy),
-    title: Text(title, style: TextStyle(
-      fontWeight: FontWeight.w600,
-      color: danger ? Colors.red.shade700 : navy)),
+    title: Text(
+      title,
+      style: TextStyle(
+        fontWeight: FontWeight.w600,
+        color: danger ? Colors.red.shade700 : navy,
+      ),
+    ),
     trailing: const Icon(Icons.chevron_right, size: 18, color: Colors.black38),
     onTap: onTap,
   );
@@ -192,50 +244,114 @@ void initState() {
   Widget _buildDrawer() => Drawer(
     backgroundColor: const Color(0xFFF8F9FB),
     child: SafeArea(
-      child: Column(children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 27),
-          color: navy,
-          child: const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.currency_exchange, color: gold, size: 43),
-              SizedBox(height: 10),
-              Text('FinEx', style: TextStyle(color: Colors.white,
-                fontWeight: FontWeight.bold, fontSize: 25)),
-              Text('القائمة الرئيسية', style: TextStyle(color: Colors.white70)),
-            ],
+      child: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 27),
+            color: navy,
+            child: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.currency_exchange, color: gold, size: 43),
+                SizedBox(height: 10),
+                Text(
+                  'FinEx',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 25,
+                  ),
+                ),
+                Text(
+                  'القائمة الرئيسية',
+                  style: TextStyle(color: Colors.white70),
+                ),
+              ],
+            ),
           ),
-        ),
-        Expanded(child: ListView(children: [
-          _drawerTile('الإعدادات', Icons.settings_outlined,
-            () => _drawerOpen(const UsersScreen())),
-          _drawerTile('حركات الصرافة', Icons.currency_exchange,
-            () => _drawerOpen(const ExchangeScreen(isQuick: true))),
-          _drawerTile('العملات', Icons.monetization_on_outlined,
-            () { Navigator.pop(context); openRates(); }),
-          _drawerTile('الخزنة والصناديق', Icons.account_balance_wallet_outlined,
-            () => _drawerOpen(const VaultCashboxesScreen())),
-          _drawerTile('الزبائن', Icons.people_outline,
-            () => _drawerOpen(const CustomersMenuScreen())),
-          _drawerTile('شركات الصرافة', Icons.business_outlined,
-            () => _drawerComingSoon('شركات الصرافة')),
-          _drawerTile('المالية', Icons.account_balance_outlined,
-            () => _drawerOpen(const FinanceScreen())),
-          _drawerTile('وحدات قاعدة البيانات', Icons.account_tree_outlined,
-            () => _drawerOpen(const DatabaseModulesScreen())),
-          _drawerTile('التقارير', Icons.bar_chart_outlined,
-            () => _drawerOpen(const ReportsScreen())),
-          _drawerTile('توقع أسعار العملات', Icons.trending_up,
-            () => _drawerOpen(const CurrencyPredictionsScreen())),
-          const Divider(height: 24),
-          _drawerTile('إغلاق النظام / إغلاق الصندوق', Icons.lock_outline,
-            _openCashboxClosing, danger: true),
-          _drawerTile('تسجيل الخروج', Icons.logout,
-            _logout, danger: true),
-        ])),
-      ]),
+          Expanded(
+            child: ListView(
+              children: [
+                _drawerTile(
+                  'الإعدادات',
+                  Icons.settings_outlined,
+                  () => _drawerOpen(const UsersScreen()),
+                ),
+                _drawerTile(
+                  'طلبات إعادة تعيين كلمات المرور',
+                  Icons.lock_reset,
+                  () => _drawerOpen(const PasswordResetRequestsScreen()),
+                ),
+                _drawerTile(
+                  'سجل التدقيق',
+                  Icons.history,
+                  () => _drawerOpen(const AuditLogsScreen()),
+                ),
+                _drawerTile(
+                  'حركات الصرافة',
+                  Icons.currency_exchange,
+                  () => _drawerOpen(const ExchangeScreen(isQuick: true)),
+                ),
+                _drawerTile('العملات', Icons.monetization_on_outlined, () {
+                  Navigator.pop(context);
+                  openRates();
+                }),
+                _drawerTile(
+                  'الخزنة والصناديق',
+                  Icons.account_balance_wallet_outlined,
+                  () => _drawerOpen(const VaultCashboxesScreen()),
+                ),
+                if (FinExSession.hasPermission('view_customers') ||
+                    FinExSession.hasPermission('manage_customers'))
+                  _drawerTile(
+                    'الزبائن',
+                    Icons.people_outline,
+                    () => _drawerOpen(const CustomersMenuScreen()),
+                  ),
+                _drawerTile(
+                  'شركات الصرافة',
+                  Icons.business_outlined,
+                  () => _drawerComingSoon('شركات الصرافة'),
+                ),
+                _drawerTile(
+                  'المالية',
+                  Icons.account_balance_outlined,
+                  () => _drawerOpen(const FinanceScreen()),
+                ),
+                _drawerTile(
+                  'وحدات قاعدة البيانات',
+                  Icons.account_tree_outlined,
+                  () => _drawerOpen(const DatabaseModulesScreen()),
+                ),
+                _drawerTile(
+                  'التقارير',
+                  Icons.bar_chart_outlined,
+                  () => _drawerOpen(const ReportsScreen()),
+                ),
+                _drawerTile(
+                  'توقع أسعار العملات',
+                  Icons.trending_up,
+                  () => _drawerOpen(const CurrencyPredictionsScreen()),
+                ),
+                const Divider(height: 24),
+                _drawerTile(
+                  'إغلاق النظام / إغلاق الصندوق',
+                  Icons.lock_outline,
+                  _openCashboxClosing,
+                  danger: true,
+                ),
+                _drawerTile(
+                  'تسجيل الخروج',
+                  Icons.logout,
+                  _logout,
+                  danger: true,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     ),
   );
 
@@ -245,15 +361,17 @@ void initState() {
       return;
     }
     if (index == 2) {
-      Navigator.push(context, MaterialPageRoute(
-        builder: (_) => const CashboxBalancesScreen(),
-      ));
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const CashboxBalancesScreen()),
+      );
       return;
     }
     if (index == 3) {
-      Navigator.push(context, MaterialPageRoute(
-        builder: (_) => const ReportsScreen(),
-      ));
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const ReportsScreen()),
+      );
       return;
     }
 
@@ -277,17 +395,21 @@ void initState() {
           'الرئيسية',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
-        leading: Builder(builder: (drawerContext) => IconButton(
-          tooltip: 'فتح القائمة',
-          icon: const Icon(Icons.menu),
-          onPressed: () => Scaffold.of(drawerContext).openDrawer(),
-        )),
+        leading: Builder(
+          builder: (drawerContext) => IconButton(
+            tooltip: 'فتح القائمة',
+            icon: const Icon(Icons.menu),
+            onPressed: () => Scaffold.of(drawerContext).openDrawer(),
+          ),
+        ),
         actions: [
-          Builder(builder: (notificationContext) => IconButton(
-            tooltip: 'الإشعارات',
-            icon: const Icon(Icons.notifications_outlined),
-            onPressed: () => Scaffold.of(notificationContext).openEndDrawer(),
-          )),
+          Builder(
+            builder: (notificationContext) => IconButton(
+              tooltip: 'الإشعارات',
+              icon: const Icon(Icons.notifications_outlined),
+              onPressed: () => Scaffold.of(notificationContext).openEndDrawer(),
+            ),
+          ),
         ],
       ),
 
@@ -296,71 +418,67 @@ void initState() {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            const Text(
+              'أرصدة الصندوق حسب العملة',
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: navy,
+              ),
+            ),
+            const SizedBox(height: 10),
 
-const Text(
-  'أرصدة الصندوق حسب العملة',
-  textAlign: TextAlign.right,
-  style: TextStyle(
-    fontSize: 16,
-    fontWeight: FontWeight.bold,
-    color: navy,
-  ),
-),
-const SizedBox(height: 10),
+            if (isLoadingBalances)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(20),
+                  child: CircularProgressIndicator(),
+                ),
+              )
+            else if (balancesError != null)
+              Column(
+                children: [
+                  Text(
+                    balancesError!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.red),
+                  ),
+                  TextButton.icon(
+                    onPressed: refreshBalances,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('إعادة المحاولة'),
+                  ),
+                ],
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final currency in [
+                    ('USD', 'دولار'),
+                    ('JOD', 'دينار أردني'),
+                    ('ILS', 'شيكل'),
+                    ('EUR', 'يورو'),
+                  ])
+                    SizedBox(
+                      width: (MediaQuery.of(context).size.width - 48) / 2,
+                      child: _currencyBalanceCard(currency.$1, currency.$2),
+                    ),
+                ],
+              ),
 
-if (isLoadingBalances)
-  const Center(
-    child: Padding(
-      padding: EdgeInsets.all(20),
-      child: CircularProgressIndicator(),
-    ),
-  )
-else if (balancesError != null)
-  Column(
-    children: [
-      Text(
-        balancesError!,
-        textAlign: TextAlign.center,
-        style: const TextStyle(color: Colors.red),
-      ),
-      TextButton.icon(
-        onPressed: refreshBalances,
-        icon: const Icon(Icons.refresh),
-        label: const Text('إعادة المحاولة'),
-      ),
-    ],
-  )
-else
-  Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: [
-      for (final currency in [
-        ('USD', 'دولار'),
-        ('JOD', 'دينار أردني'),
-        ('ILS', 'شيكل'),
-        ('EUR', 'يورو'),
-      ])
-        SizedBox(
-          width: (MediaQuery.of(context).size.width - 48) / 2,
-          child: _currencyBalanceCard(
-            currency.$1,
-            currency.$2,
-          ),
-        ),
-    ],
-  ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: refreshBalances,
+                icon: const Icon(Icons.refresh, size: 18),
+                label: const Text('تحديث الأرصدة'),
+              ),
+            ),
 
-Align(
-  alignment: Alignment.centerLeft,
-  child: TextButton.icon(
-    onPressed: refreshBalances,
-    icon: const Icon(Icons.refresh, size: 18),
-    label: const Text('تحديث الأرصدة'),
-  ),
-),
-
-const SizedBox(height: 26),
+            const SizedBox(height: 26),
 
             const SizedBox(height: 26),
 
@@ -369,11 +487,18 @@ const SizedBox(height: 26),
               children: [
                 TextButton(
                   onPressed: openRates,
-                  child: const Text('عرض الكل',
-                    style: TextStyle(color: Color(0xFF00643D), fontWeight: FontWeight.bold)),
+                  child: const Text(
+                    'عرض الكل',
+                    style: TextStyle(
+                      color: Color(0xFF00643D),
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ),
-                const Text('أسعار العملات',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                const Text(
+                  'أسعار العملات',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ),
               ],
             ),
             const SizedBox(height: 12),
@@ -384,16 +509,53 @@ const SizedBox(height: 26),
                 children: [
                   const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                    child: Row(children: [
-                      Expanded(flex: 3, child: Text('زوج العملات',
-                        style: TextStyle(fontWeight: FontWeight.bold, color: navy))),
-                      Expanded(flex: 2, child: Text('شراء', textAlign: TextAlign.center,
-                        style: TextStyle(fontWeight: FontWeight.bold, color: navy))),
-                      Expanded(flex: 2, child: Text('بيع', textAlign: TextAlign.center,
-                        style: TextStyle(fontWeight: FontWeight.bold, color: navy))),
-                      Expanded(flex: 2, child: Text('التوقع', textAlign: TextAlign.center,
-                        style: TextStyle(fontWeight: FontWeight.bold, color: navy))),
-                    ]),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: Text(
+                            'زوج العملات',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: navy,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            'شراء',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: navy,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            'بيع',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: navy,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            'التوقع',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: navy,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   for (final pair in exchangeRatePairs) ...[
                     const Divider(height: 1),
@@ -409,10 +571,7 @@ const SizedBox(height: 26),
               alignment: Alignment.centerRight,
               child: Text(
                 'إجراءات سريعة',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                ),
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
               ),
             ),
 
@@ -461,34 +620,59 @@ const SizedBox(height: 26),
               valueListenable: transferRecords,
               builder: (context, records, _) {
                 final now = DateTime.now();
-                final count = records.where((record) =>
-                  record.createdAt.year == now.year &&
-                  record.createdAt.month == now.month &&
-                  record.createdAt.day == now.day).length;
+                final count = records
+                    .where(
+                      (record) =>
+                          record.createdAt.year == now.year &&
+                          record.createdAt.month == now.month &&
+                          record.createdAt.day == now.day,
+                    )
+                    .length;
                 return Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 17),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 17,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFF1955B5),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                    Text('$count', style: const TextStyle(color: Colors.white,
-                      fontSize: 30, fontWeight: FontWeight.bold)),
-                    const Expanded(child: Text('إجمالي الحوالات اليوم',
-                      textAlign: TextAlign.right,
-                      style: TextStyle(color: Colors.white,
-                        fontSize: 17, fontWeight: FontWeight.bold))),
-                    const SizedBox(width: 10),
-                    const Icon(Icons.swap_horiz, color: Colors.white),
-                  ]),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '$count',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 30,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Expanded(
+                        child: Text(
+                          'إجمالي الحوالات اليوم',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      const Icon(Icons.swap_horiz, color: Colors.white),
+                    ],
+                  ),
                 );
               },
             ),
             const SizedBox(height: 8),
-            const Text('العداد تجريبي للحوالات الصادرة المحفوظة في هذه الجلسة فقط.',
+            const Text(
+              'العداد تجريبي للحوالات الصادرة المحفوظة في هذه الجلسة فقط.',
               textAlign: TextAlign.right,
-              style: TextStyle(fontSize: 11, color: Colors.black54)),
+              style: TextStyle(fontSize: 11, color: Colors.black54),
+            ),
           ],
         ),
       ),
@@ -503,10 +687,7 @@ const SizedBox(height: 26),
         selectedFontSize: 11,
         unselectedFontSize: 11,
         items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.home),
-            label: 'الرئيسية',
-          ),
+          BottomNavigationBarItem(icon: Icon(Icons.home), label: 'الرئيسية'),
           BottomNavigationBarItem(
             icon: Icon(Icons.swap_horiz),
             label: 'الحوالات',
@@ -528,66 +709,61 @@ const SizedBox(height: 26),
     );
   }
 
+  Widget _currencyBalanceCard(String code, String label) {
+    final currency = cashboxBalances.firstWhere(
+      (item) => item['currency_code'] == code,
+      orElse: () => <String, dynamic>{},
+    );
 
-Widget _currencyBalanceCard(String code, String label) {
-  final currency = cashboxBalances.firstWhere(
-    (item) => item['currency_code'] == code,
-    orElse: () => <String, dynamic>{},
-  );
+    final formattedBalance = formatCashboxBalance(currency['balance']);
+    final symbol = currency['currency_symbol']?.toString() ?? '';
+    final hasValidBalance = formattedBalance != null;
 
-  final balance = currency['balance'];
-  final symbol = currency['currency_symbol']?.toString() ?? '';
-
-  final formattedBalance = balance == null
-      ? '—'
-      : (double.tryParse(balance.toString()) ?? 0)
-          .toStringAsFixed(2);
-
-  return Container(
-    width: double.infinity,
-    padding: const EdgeInsets.symmetric(
-      vertical: 16,
-      horizontal: 8,
-    ),
-    decoration: BoxDecoration(
-      color: const Color(0xFF00643D),
-      borderRadius: BorderRadius.circular(10),
-    ),
-    child: Column(
-      children: [
-        Text(
-          code,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 14,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        const SizedBox(height: 7),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            '$formattedBalance $symbol',
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF00643D),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        children: [
+          Text(
+            code,
             style: const TextStyle(
               color: Colors.white,
-              fontSize: 19,
+              fontSize: 14,
               fontWeight: FontWeight.bold,
             ),
           ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          label,
-          style: const TextStyle(
-            color: Colors.white70,
-            fontSize: 11,
+          const SizedBox(height: 7),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '${formattedBalance ?? 'غير متاح'} $symbol',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 19,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ),
-        ),
-      ],
-    ),
-  );
-}
-
+          if (!hasValidBalance) ...[
+            const SizedBox(height: 4),
+            const Text(
+              'تعذر التحقق من الرصيد',
+              style: TextStyle(color: Colors.amberAccent, fontSize: 11),
+            ),
+          ],
+          const SizedBox(height: 4),
+          Text(
+            label,
+            style: const TextStyle(color: Colors.white70, fontSize: 11),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget summaryCard(
     String title,
@@ -603,11 +779,7 @@ Widget _currencyBalanceCard(String code, String label) {
         color: color,
         borderRadius: BorderRadius.circular(12),
         boxShadow: const [
-          BoxShadow(
-            color: Colors.black12,
-            blurRadius: 7,
-            offset: Offset(0, 3),
-          ),
+          BoxShadow(color: Colors.black12, blurRadius: 7, offset: Offset(0, 3)),
         ],
       ),
       child: Column(
@@ -634,10 +806,7 @@ Widget _currencyBalanceCard(String code, String label) {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                currency,
-                style: const TextStyle(color: Colors.white70),
-              ),
+              Text(currency, style: const TextStyle(color: Colors.white70)),
               Icon(icon, color: Colors.white70, size: 23),
             ],
           ),
@@ -649,23 +818,56 @@ Widget _currencyBalanceCard(String code, String label) {
   Widget rateRow(String pair, ExchangeRateEntry? entry) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-      child: Row(children: [
-        Expanded(flex: 3, child: Text(pair.replaceAll('/', ' / '),
-          style: const TextStyle(fontWeight: FontWeight.w600))),
-        Expanded(flex: 2, child: Text(entry?.buy.toStringAsFixed(4) ?? '—',
-          textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600))),
-        Expanded(flex: 2, child: Text(entry?.sell.toStringAsFixed(4) ?? '—',
-          textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600))),
-        Expanded(flex: 2, child: ValueListenableBuilder<Map<String, CurrencyPrediction>>(
-          valueListenable: CurrencyPredictionsStore.predictions,
-          builder: (context, _, _) {
-            final p = CurrencyPredictionsStore.get(pair, 1);
-            if (p == null) return const Text('—', textAlign: TextAlign.center);
-            final icon = p.direction == 'up' ? Icons.arrow_upward : p.direction == 'down' ? Icons.arrow_downward : Icons.trending_flat;
-            final color = p.direction == 'up' ? Colors.green : p.direction == 'down' ? Colors.red : Colors.blueGrey;
-            return Icon(icon, color: color, size: 20);
-          })),
-      ]),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: Text(
+              pair.replaceAll('/', ' / '),
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text(
+              entry?.buy.toStringAsFixed(4) ?? '—',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text(
+              entry?.sell.toStringAsFixed(4) ?? '—',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: ValueListenableBuilder<Map<String, CurrencyPrediction>>(
+              valueListenable: CurrencyPredictionsStore.predictions,
+              builder: (context, _, _) {
+                final p = CurrencyPredictionsStore.get(pair, 1);
+                if (p == null) {
+                  return const Text('—', textAlign: TextAlign.center);
+                }
+                final icon = p.direction == 'up'
+                    ? Icons.arrow_upward
+                    : p.direction == 'down'
+                    ? Icons.arrow_downward
+                    : Icons.trending_flat;
+                final color = p.direction == 'up'
+                    ? Colors.green
+                    : p.direction == 'down'
+                    ? Colors.red
+                    : Colors.blueGrey;
+                return Icon(icon, color: color, size: 20);
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 
