@@ -104,3 +104,14 @@ def get_current_user(
             detail="Password change required",
         )
     return user
+
+
+def get_current_session_id(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    _user: User = Depends(get_current_user),
+) -> int:
+    """The session of the access token, which get_current_user has verified."""
+    payload = jwt.decode(
+        credentials.credentials, settings.SECRET_KEY, algorithms=[ALGORITHM]
+    )
+    return int(payload["session_id"])

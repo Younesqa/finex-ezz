@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mobile/services/api_client.dart';
+import 'package:mobile/services/auth_service.dart';
 import 'package:mobile/services/branch_service.dart';
+import 'package:mobile/services/session_manager.dart';
 
 void main() {
   test(
@@ -15,7 +17,7 @@ void main() {
             'branch_id': 17,
             'branch_name': 'فرع الشمال',
             'location': 'شارع السوق',
-            'phone': '+970590000001',
+            'phone': '0590000001',
             'email': null,
             'is_active': true,
             'created_at': '2026-12-16T10:00:00Z',
@@ -43,7 +45,7 @@ void main() {
         'branch_id': 23,
         'branch_name': 'فرع الجنوب',
         'location': 'الشارع الرئيسي',
-        'phone': '+970590000002',
+        'phone': '0590000002',
         'email': null,
         'is_active': true,
         'created_at': '2026-12-16T10:00:00Z',
@@ -57,7 +59,7 @@ void main() {
     final branch = await service.createBranch(
       name: 'فرع الجنوب',
       location: 'الشارع الرئيسي',
-      phone: '+970590000002',
+      phone: '0590000002',
     );
 
     expect(api.lastUri?.path, '/api/branches');
@@ -107,7 +109,11 @@ http.Response _jsonResponse(Object body, int statusCode) => http.Response.bytes(
 );
 
 class _StubApiClient extends ApiClient {
-  _StubApiClient({this.getResponse, this.postResponse});
+  _StubApiClient({this.getResponse, this.postResponse})
+      : super(
+          authService: _FakeAuthService(),
+          sessionManager: _FakeSessionManager(_FakeAuthService()),
+        );
 
   final http.Response? getResponse;
   final http.Response? postResponse;
@@ -126,10 +132,48 @@ class _StubApiClient extends ApiClient {
     Uri uri, {
     Map<String, String>? headers,
     Object? body,
+    Duration? requestTimeout,
   }) async {
     lastUri = uri;
     lastHeaders = headers;
     lastBody = body;
     return postResponse!;
   }
+}
+
+class _FakeAuthService extends AuthService {
+  _FakeAuthService() : super(storage: _FakeTokenStorage());
+
+  @override
+  Future<String?> getAccessToken() async => 'fake-token';
+
+  @override
+  Future<AuthTokenSnapshot> getAccessTokenSnapshot() async =>
+      AuthTokenSnapshot(accessToken: 'fake-token', sessionGeneration: 1);
+
+  @override
+  Future<RefreshOutcome> refreshAccessTokenWithOutcome() async =>
+      RefreshOutcome.refreshed;
+}
+
+class _FakeTokenStorage implements AuthTokenStorage {
+  @override
+  Future<String?> read(String key) async => null;
+
+  @override
+  Future<void> write(String key, String value) async {}
+
+  @override
+  Future<void> delete(String key) async {}
+}
+
+class _FakeSessionManager extends SessionManager {
+  _FakeSessionManager(AuthService authService) : super(authService: authService);
+
+  @override
+  Future<SessionExpirationResult> handleSessionExpired(int sessionGeneration) async =>
+      const SessionExpirationResult(
+        sessionWasCurrent: false,
+        localCredentialsCleared: false,
+      );
 }

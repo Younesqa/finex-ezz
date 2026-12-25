@@ -3,10 +3,11 @@ from datetime import date, datetime, time, timezone
 from io import StringIO
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 from starlette.responses import FileResponse
 
+from app.core.db_errors import business_error
 from app.core.permissions import has_permission, require_permission
 from app.db.session import get_db
 from app.models.customer import Customer
@@ -54,17 +55,29 @@ def _customer_response(customer: Customer, user: User) -> dict:
     return response
 
 
-def _check_customer_branch(customer: Customer, user: User) -> None:
-    if user.role != "manager" and customer.branch_id != user.branch_id:
+def _own_customer(db: Session, customer_id: int, user: User) -> Customer:
+    """A customer of the user's branch. One of another branch does not exist for anyone
+    else, whatever their role: same status, same text."""
+    customer = service.get_customer(
+        db, customer_id, actor_user_id=user.user_id, branch_id=user.branch_id
+    )
+    if customer is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Customer not found",
         )
+    return customer
+
+
+def _refusal(error: DBAPIError) -> Exception:
+    """The database refused the user, e.g. one who was moved or disabled a moment ago."""
+    return business_error(error, forbidden="You may not change this customer") or error
 
 
 def _statement(
     customer_id: int,
     *,
+    user: User,
     from_date: date | None,
     to_date: date | None,
     transaction_type: str | None,
@@ -81,6 +94,8 @@ def _statement(
     statement = service.get_customer_statement(
         db,
         customer_id,
+        actor_user_id=user.user_id,
+        branch_id=user.branch_id,
         from_date=from_date,
         to_date=to_date,
         transaction_type=transaction_type,
@@ -138,12 +153,16 @@ def extract_customer_document(
 def check_customer_document(
     payload: CustomerDocumentCheck,
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("manage_customers")),
 ):
+    # About the own branch only. Nothing hints at a registration in another one.
     return {
         "exists": service.check_customer_document(
             db,
             payload.document_type,
             payload.document_number,
+            actor_user_id=current_user.user_id,
+            branch_id=current_user.branch_id,
         )
     }
 
@@ -176,18 +195,11 @@ def get_customers(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Start date must be on or before end date",
         )
-    if (
-        current_user.role != "manager"
-        and branch_id is not None
-        and branch_id != current_user.branch_id
-    ):
+    if branch_id is not None and branch_id != current_user.branch_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You may only view customers from your branch",
         )
-    effective_branch_id = (
-        branch_id if current_user.role == "manager" else current_user.branch_id
-    )
     created_from_datetime = (
         datetime.combine(created_from, time.min, tzinfo=timezone.utc)
         if created_from is not None
@@ -201,7 +213,8 @@ def get_customers(
     customers = service.list_customers(
         db,
         search=search,
-        branch_id=effective_branch_id,
+        actor_user_id=current_user.user_id,
+        branch_id=current_user.branch_id,
         city=city,
         document_type=document_type,
         customer_status=customer_status,
@@ -246,6 +259,8 @@ def create_customer(
             status_code=status.HTTP_409_CONFLICT,
             detail="Customer data conflicts with database constraints",
         ) from exc
+    except DBAPIError as exc:
+        raise _refusal(exc) from exc
     return _customer_response(customer, current_user)
 
 
@@ -259,13 +274,7 @@ def get_customer(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("view_customers")),
 ):
-    customer = service.get_customer(db, customer_id)
-    if customer is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found",
-        )
-    _check_customer_branch(customer, current_user)
+    customer = _own_customer(db, customer_id, current_user)
     return _customer_response(customer, current_user)
 
 
@@ -281,13 +290,7 @@ def get_customer_document(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("view_customer_documents")),
 ):
-    customer = service.get_customer(db, customer_id)
-    if customer is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found",
-        )
-    _check_customer_branch(customer, current_user)
+    customer = _own_customer(db, customer_id, current_user)
     image_key = customer.document_image_path
     image_path = customer_document_path(image_key)
     if image_key is None or image_path is None:
@@ -326,13 +329,7 @@ def update_customer(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You may not update customer identity documents",
         )
-    customer_before = service.get_customer(db, customer_id)
-    if customer_before is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found",
-        )
-    _check_customer_branch(customer_before, current_user)
+    _own_customer(db, customer_id, current_user)
     try:
         customer = service.update_customer(
             db,
@@ -352,6 +349,8 @@ def update_customer(
             status_code=status.HTTP_409_CONFLICT,
             detail="Customer data conflicts with database constraints",
         ) from exc
+    except DBAPIError as exc:
+        raise _refusal(exc) from exc
     if customer is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -371,13 +370,7 @@ def update_customer_status(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("manage_customers")),
 ):
-    existing = service.get_customer(db, customer_id)
-    if existing is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found",
-        )
-    _check_customer_branch(existing, current_user)
+    _own_customer(db, customer_id, current_user)
     customer = service.update_customer_status(
         db,
         customer_id,
@@ -396,10 +389,7 @@ def update_customer_status(
 @router.get(
     "/{customer_id}/statement",
     response_model=CustomerStatementResponse,
-    dependencies=[
-        Depends(require_permission("view_customers")),
-        Depends(require_permission("view_financial_reports")),
-    ],
+    dependencies=[Depends(require_permission("view_customers"))],
 )
 def get_customer_statement(
     customer_id: int,
@@ -412,15 +402,10 @@ def get_customer_statement(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("view_customers")),
 ):
-    customer = service.get_customer(db, customer_id)
-    if customer is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found",
-        )
-    _check_customer_branch(customer, current_user)
+    _own_customer(db, customer_id, current_user)
     return _statement(
         customer_id,
+        user=current_user,
         from_date=from_date,
         to_date=to_date,
         transaction_type=transaction_type,
@@ -434,10 +419,7 @@ def get_customer_statement(
 @router.get(
     "/{customer_id}/transactions",
     response_model=CustomerStatementResponse,
-    dependencies=[
-        Depends(require_permission("view_customers")),
-        Depends(require_permission("view_financial_reports")),
-    ],
+    dependencies=[Depends(require_permission("view_customers"))],
 )
 def get_customer_transactions(
     customer_id: int,
@@ -450,15 +432,10 @@ def get_customer_transactions(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("view_customers")),
 ):
-    customer = service.get_customer(db, customer_id)
-    if customer is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found",
-        )
-    _check_customer_branch(customer, current_user)
+    _own_customer(db, customer_id, current_user)
     return _statement(
         customer_id,
+        user=current_user,
         from_date=from_date,
         to_date=to_date,
         transaction_type=transaction_type,
@@ -471,10 +448,7 @@ def get_customer_transactions(
 
 @router.get(
     "/{customer_id}/statement/export",
-    dependencies=[
-        Depends(require_permission("view_customers")),
-        Depends(require_permission("view_financial_reports")),
-    ],
+    dependencies=[Depends(require_permission("view_customers"))],
 )
 def export_customer_statement(
     customer_id: int,
@@ -485,18 +459,13 @@ def export_customer_statement(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("view_customers")),
 ):
-    customer = service.get_customer(db, customer_id)
-    if customer is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found",
-        )
-    _check_customer_branch(customer, current_user)
+    _own_customer(db, customer_id, current_user)
     statement_items = []
     offset = 0
     while True:
         statement = _statement(
             customer_id,
+            user=current_user,
             from_date=from_date,
             to_date=to_date,
             transaction_type=transaction_type,
@@ -575,14 +544,13 @@ def get_customer_beneficiaries(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("view_customers")),
 ):
-    customer = service.get_customer(db, customer_id)
-    if customer is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found",
-        )
-    _check_customer_branch(customer, current_user)
-    beneficiaries = service.list_beneficiaries(db, customer_id)
+    _own_customer(db, customer_id, current_user)
+    beneficiaries = service.list_beneficiaries(
+        db,
+        customer_id,
+        actor_user_id=current_user.user_id,
+        branch_id=current_user.branch_id,
+    )
     if beneficiaries is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -605,14 +573,14 @@ def get_customer_beneficiary(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("view_customers")),
 ):
-    customer = service.get_customer(db, customer_id)
-    if customer is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found",
-        )
-    _check_customer_branch(customer, current_user)
-    beneficiary = service.get_beneficiary(db, customer_id, beneficiary_id)
+    _own_customer(db, customer_id, current_user)
+    beneficiary = service.get_beneficiary(
+        db,
+        customer_id,
+        beneficiary_id,
+        actor_user_id=current_user.user_id,
+        branch_id=current_user.branch_id,
+    )
     if beneficiary is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -633,13 +601,7 @@ def create_customer_beneficiary(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("manage_customers")),
 ):
-    customer = service.get_customer(db, customer_id)
-    if customer is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found",
-        )
-    _check_customer_branch(customer, current_user)
+    _own_customer(db, customer_id, current_user)
     if payload.customer_id != customer_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -663,6 +625,8 @@ def create_customer_beneficiary(
             status_code=status.HTTP_409_CONFLICT,
             detail="Beneficiary data conflicts with database constraints",
         ) from exc
+    except DBAPIError as exc:
+        raise _refusal(exc) from exc
 
 
 @router.patch(
@@ -677,13 +641,7 @@ def update_customer_beneficiary(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("manage_customers")),
 ):
-    customer = service.get_customer(db, customer_id)
-    if customer is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer not found",
-        )
-    _check_customer_branch(customer, current_user)
+    _own_customer(db, customer_id, current_user)
     try:
         beneficiary = service.update_beneficiary(
             db,
@@ -704,6 +662,8 @@ def update_customer_beneficiary(
             status_code=status.HTTP_409_CONFLICT,
             detail="Beneficiary data conflicts with database constraints",
         ) from exc
+    except DBAPIError as exc:
+        raise _refusal(exc) from exc
     if beneficiary is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

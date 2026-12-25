@@ -1,31 +1,42 @@
 import 'package:flutter/material.dart';
 
+import '../app_theme.dart';
+import '../services/api_errors.dart';
 import '../services/auth_service.dart';
+import '../approvals_screen.dart';
+import '../attendance_screen.dart';
 import '../audit_logs_screen.dart';
 import '../password_reset_requests_screen.dart';
 import '../transfers_menu.dart';
 import '../outgoing_transfer_screen.dart';
 import '../incoming_transfer_screen.dart';
+import '../employee_transfers_screen.dart';
+import '../services/employee_transfer_service.dart';
 import '../exchange_screen.dart';
 import '../customers_screen.dart';
+import '../exchange_records_screen.dart';
 import '../exchange_rates_screen.dart';
 import '../exchange_rates_store.dart';
 import '../login.dart';
+import '../navigation_access.dart';
 import '../cashbox_closing_screen.dart';
 import '../vault_cashboxes_screen.dart';
 import '../cashbox_balances_screen.dart';
+import '../my_attendance_screen.dart';
 import '../finance_screen.dart';
 import '../session_context.dart';
+import '../notifications_controller.dart';
 import '../notifications_panel.dart';
 import '../database_modules_screen.dart';
-import '../users_screen.dart';
+import '../settings_screen.dart';
 import '../reports_screen.dart';
+import '../services/transfer_service.dart' show TransferView;
 import '../transfer_store.dart';
 import '../currency_predictions_screen.dart';
 import '../services/cashbox_service.dart';
-
-const navy = Color(0xFF001329);
-const gold = Color(0xFFFFB900);
+import '../services/notification_service.dart';
+import '../services/payout_authorization_service.dart';
+import '../valuation_rates_screen.dart';
 
 @visibleForTesting
 String? formatCashboxBalance(Object? balance) {
@@ -36,7 +47,16 @@ String? formatCashboxBalance(Object? balance) {
 }
 
 class ManagerDashboard extends StatefulWidget {
-  const ManagerDashboard({super.key});
+  const ManagerDashboard({
+    super.key,
+    this.payoutAuthorizationService,
+    this.notificationService,
+    this.employeeTransferService,
+  });
+
+  final PayoutAuthorizationService? payoutAuthorizationService;
+  final NotificationService? notificationService;
+  final EmployeeTransferService? employeeTransferService;
 
   @override
   State<ManagerDashboard> createState() => _ManagerDashboardState();
@@ -53,11 +73,134 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   bool isLoadingBalances = true;
   String? balancesError;
 
+  late final PayoutAuthorizationService _payoutAuthorizations =
+      widget.payoutAuthorizationService ?? PayoutAuthorizationService();
+
+  /// What the manager has to decide; null until the backend answered.
+  List<PayoutAuthorization>? _payoutRequests;
+  int _payoutRequestsLoad = 0;
+
+  late final EmployeeTransferService _employeeTransfers =
+      widget.employeeTransferService ?? EmployeeTransferService();
+
+  /// Employees that other branches want to move here; null as above.
+  int? _transferRequests;
+  int _transferRequestsLoad = 0;
+
+  late final NotificationsController _notifications = NotificationsController(
+    service: widget.notificationService,
+    canPoll: () => mounted && _visible,
+  );
+  late final AppLifecycleListener _lifecycle;
+
+  /// Not behind another screen, and the app is in the foreground.
+  bool get _visible {
+    final app = WidgetsBinding.instance.lifecycleState;
+    return (ModalRoute.of(context)?.isCurrent ?? true) &&
+        (app == null || app == AppLifecycleState.resumed);
+  }
+
   @override
   void initState() {
     super.initState();
     refreshRates();
     refreshBalances();
+    _refreshPayoutRequests();
+    _refreshTransferRequests();
+    _notifications.refresh();
+    _lifecycle = AppLifecycleListener(onResume: _notifications.refresh);
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _notifications.dispose();
+    super.dispose();
+  }
+
+  /// Marks it as read and opens the screen where its record is handled.
+  Future<void> _openNotification(AppNotification item) async {
+    final manager = FinExSession.isManager;
+    final screen = switch (item.actionType) {
+      'payout_authorization' => ApprovalsScreen(
+        service: _payoutAuthorizations,
+        ownRequests: item.type == 'payout_decision',
+      ),
+      'attendance' =>
+        manager ? const AttendanceScreen() : const MyAttendanceScreen(),
+      'password_reset_request' when manager =>
+        const PasswordResetRequestsScreen(),
+      // The employee has no screen for it.
+      'employee_transfer' when manager => EmployeeTransfersScreen(
+        service: _employeeTransfers,
+        incoming: item.type == 'employee_transfer_request',
+      ),
+      _ => null,
+    };
+    final read = item.isRead
+        ? Future<void>.value()
+        : _notifications.setRead(item, true);
+    if (screen == null) return read;
+    Navigator.pop(context);
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => screen),
+    );
+    if (!mounted) return;
+    await Future.wait([
+      _notifications.refresh(),
+      _refreshPayoutRequests(),
+      _refreshTransferRequests(),
+    ]);
+  }
+
+  Future<void> _refreshPayoutRequests() async {
+    if (!FinExSession.isManager) return;
+    final load = ++_payoutRequestsLoad;
+    List<PayoutAuthorization>? requests;
+    try {
+      requests = await _payoutAuthorizations.awaitingDecision();
+    } catch (_) {
+      // After a failure no count is shown rather than an old one.
+    }
+    if (!mounted || load != _payoutRequestsLoad) return;
+    setState(() => _payoutRequests = requests);
+  }
+
+  Future<void> _refreshTransferRequests() async {
+    if (!FinExSession.isManager) return;
+    final load = ++_transferRequestsLoad;
+    int? count;
+    try {
+      count = (await _employeeTransfers.awaitingDecision()).length;
+    } catch (_) {
+      // As above.
+    }
+    if (!mounted || load != _transferRequestsLoad) return;
+    setState(() => _transferRequests = count);
+  }
+
+  Future<void> _openEmployeeTransfers() async {
+    Navigator.pop(context);
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => EmployeeTransfersScreen(service: _employeeTransfers),
+      ),
+    );
+    if (mounted) await _refreshTransferRequests();
+  }
+
+  /// Closes the open drawer, and counts again after the decisions.
+  Future<void> _openPayoutApprovals() async {
+    Navigator.pop(context);
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => ApprovalsScreen(service: _payoutAuthorizations),
+      ),
+    );
+    if (mounted) await _refreshPayoutRequests();
   }
 
   Future<void> refreshRates() async {
@@ -86,7 +229,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
       if (!mounted) return;
 
       setState(() {
-        balancesError = e.toString().replaceFirst('Exception: ', '');
+        balancesError = errorMessage(e);
         isLoadingBalances = false;
       });
     }
@@ -114,41 +257,38 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     );
   }
 
-  void openExchangeMenu() {
-    Navigator.push(
+  Future<void> openExchangeMenu() async {
+    await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const ExchangeScreen(isQuick: true)),
     );
+    if (mounted) await Future.wait([refreshBalances(), refreshRates()]);
   }
 
   void openCustomersMenu() {
-    if (!FinExSession.hasPermission('view_customers') &&
-        !FinExSession.hasPermission('manage_customers')) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('ليس لديك صلاحية لعرض الزبائن.')),
-      );
-      return;
-    }
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const CustomersMenuScreen()),
     );
   }
 
+  void openMyAttendance() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const MyAttendanceScreen()),
+    );
+  }
+
+  void openAttendanceManagement() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const AttendanceScreen()),
+    );
+  }
+
   void _drawerOpen(Widget screen) {
     Navigator.pop(context);
     Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
-  }
-
-  void _drawerComingSoon(String section) {
-    Navigator.pop(context);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'قسم $section سيتم تفعيله بعد تجهيز شاشته وربطه بالنظام.',
-        ),
-      ),
-    );
   }
 
   Future<void> _logout() async {
@@ -228,32 +368,35 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     IconData icon,
     VoidCallback onTap, {
     bool danger = false,
+    int count = 0,
   }) => ListTile(
-    leading: Icon(icon, color: danger ? Colors.red.shade700 : navy),
+    leading: Icon(icon, color: danger ? context.colors.danger : context.colors.ink),
     title: Text(
       title,
       style: TextStyle(
         fontWeight: FontWeight.w600,
-        color: danger ? Colors.red.shade700 : navy,
+        color: danger ? context.colors.danger : context.colors.ink,
       ),
     ),
-    trailing: const Icon(Icons.chevron_right, size: 18, color: Colors.black38),
+    trailing: count > 0
+        ? Badge(label: Text('$count'))
+        : Icon(Icons.chevron_right, size: 18, color: context.colors.faint),
     onTap: onTap,
   );
 
   Widget _buildDrawer() => Drawer(
-    backgroundColor: const Color(0xFFF8F9FB),
+    backgroundColor: context.colors.background,
     child: SafeArea(
       child: Column(
         children: [
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 27),
-            color: navy,
+            color: context.colors.bar,
             child: const Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.currency_exchange, color: gold, size: 43),
+                Icon(Icons.currency_exchange, color: AppColors.gold, size: 43),
                 SizedBox(height: 10),
                 Text(
                   'FinEx',
@@ -272,75 +415,104 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
           ),
           Expanded(
             child: ListView(
+              // Reports, employee attendance and currency exchange are on the
+              // dashboard itself.
               children: [
-                _drawerTile(
-                  'الإعدادات',
-                  Icons.settings_outlined,
-                  () => _drawerOpen(const UsersScreen()),
-                ),
-                _drawerTile(
-                  'طلبات إعادة تعيين كلمات المرور',
-                  Icons.lock_reset,
-                  () => _drawerOpen(const PasswordResetRequestsScreen()),
-                ),
-                _drawerTile(
-                  'سجل التدقيق',
-                  Icons.history,
-                  () => _drawerOpen(const AuditLogsScreen()),
-                ),
-                _drawerTile(
-                  'حركات الصرافة',
-                  Icons.currency_exchange,
-                  () => _drawerOpen(const ExchangeScreen(isQuick: true)),
-                ),
-                _drawerTile('العملات', Icons.monetization_on_outlined, () {
-                  Navigator.pop(context);
-                  openRates();
-                }),
-                _drawerTile(
-                  'الخزنة والصناديق',
-                  Icons.account_balance_wallet_outlined,
-                  () => _drawerOpen(const VaultCashboxesScreen()),
-                ),
-                if (FinExSession.hasPermission('view_customers') ||
-                    FinExSession.hasPermission('manage_customers'))
+                if (canSeeMenuEntry(MenuEntry.myAttendance))
+                  _drawerTile(
+                    'دوامي',
+                    Icons.access_time,
+                    () => _drawerOpen(const MyAttendanceScreen()),
+                  ),
+                if (canSeeMenuEntry(MenuEntry.settings))
+                  _drawerTile(
+                    'الإعدادات',
+                    Icons.settings_outlined,
+                    () => _drawerOpen(const SettingsScreen()),
+                  ),
+                if (canSeeMenuEntry(MenuEntry.passwordResetRequests))
+                  _drawerTile(
+                    'طلبات إعادة تعيين كلمات المرور',
+                    Icons.lock_reset,
+                    () => _drawerOpen(const PasswordResetRequestsScreen()),
+                  ),
+                if (canSeeMenuEntry(MenuEntry.auditLog))
+                  _drawerTile(
+                    'سجل التدقيق',
+                    Icons.history,
+                    () => _drawerOpen(const AuditLogsScreen()),
+                  ),
+                if (canSeeMenuEntry(MenuEntry.exchangeApprovals))
+                  _drawerTile(
+                    'طلبات موافقة الصرافة',
+                    Icons.rule,
+                    () => _drawerOpen(
+                      const ExchangeRecordsScreen(pendingOnly: true),
+                    ),
+                  ),
+                if (canSeeMenuEntry(MenuEntry.payoutAuthorizations))
+                  _drawerTile(
+                    'موافقات صرف الحوالات',
+                    Icons.verified_user_outlined,
+                    _openPayoutApprovals,
+                    count: _payoutRequests?.length ?? 0,
+                  ),
+                if (canSeeMenuEntry(MenuEntry.employeeTransfers))
+                  _drawerTile(
+                    'طلبات نقل الموظفين',
+                    Icons.transfer_within_a_station,
+                    _openEmployeeTransfers,
+                    count: _transferRequests ?? 0,
+                  ),
+                if (canSeeMenuEntry(MenuEntry.exchangeRates))
+                  _drawerTile('العملات', Icons.monetization_on_outlined, () {
+                    Navigator.pop(context);
+                    openRates();
+                  }),
+                if (canSeeMenuEntry(MenuEntry.valuationRates))
+                  _drawerTile(
+                    'أسعار التقييم المحاسبي',
+                    Icons.fact_check_outlined,
+                    () => _drawerOpen(const ValuationRatesScreen()),
+                  ),
+                if (canSeeMenuEntry(MenuEntry.vaultCashboxes))
+                  _drawerTile(
+                    'الخزنة والصناديق',
+                    Icons.account_balance_wallet_outlined,
+                    () => _drawerOpen(const VaultCashboxesScreen()),
+                  ),
+                if (canSeeMenuEntry(MenuEntry.customers))
                   _drawerTile(
                     'الزبائن',
                     Icons.people_outline,
                     () => _drawerOpen(const CustomersMenuScreen()),
                   ),
-                _drawerTile(
-                  'شركات الصرافة',
-                  Icons.business_outlined,
-                  () => _drawerComingSoon('شركات الصرافة'),
-                ),
-                _drawerTile(
-                  'المالية',
-                  Icons.account_balance_outlined,
-                  () => _drawerOpen(const FinanceScreen()),
-                ),
-                _drawerTile(
-                  'وحدات قاعدة البيانات',
-                  Icons.account_tree_outlined,
-                  () => _drawerOpen(const DatabaseModulesScreen()),
-                ),
-                _drawerTile(
-                  'التقارير',
-                  Icons.bar_chart_outlined,
-                  () => _drawerOpen(const ReportsScreen()),
-                ),
-                _drawerTile(
-                  'توقع أسعار العملات',
-                  Icons.trending_up,
-                  () => _drawerOpen(const CurrencyPredictionsScreen()),
-                ),
+                if (canSeeMenuEntry(MenuEntry.finance))
+                  _drawerTile(
+                    'المالية',
+                    Icons.account_balance_outlined,
+                    () => _drawerOpen(const FinanceScreen()),
+                  ),
+                if (canSeeMenuEntry(MenuEntry.databaseModules))
+                  _drawerTile(
+                    'وحدات قاعدة البيانات',
+                    Icons.account_tree_outlined,
+                    () => _drawerOpen(const DatabaseModulesScreen()),
+                  ),
+                if (canSeeMenuEntry(MenuEntry.currencyPredictions))
+                  _drawerTile(
+                    'توقع أسعار العملات',
+                    Icons.trending_up,
+                    () => _drawerOpen(const CurrencyPredictionsScreen()),
+                  ),
                 const Divider(height: 24),
-                _drawerTile(
-                  'إغلاق النظام / إغلاق الصندوق',
-                  Icons.lock_outline,
-                  _openCashboxClosing,
-                  danger: true,
-                ),
+                if (canSeeMenuEntry(MenuEntry.cashboxClosing))
+                  _drawerTile(
+                    'إغلاق النظام / إغلاق الصندوق',
+                    Icons.lock_outline,
+                    _openCashboxClosing,
+                    danger: true,
+                  ),
                 _drawerTile(
                   'تسجيل الخروج',
                   Icons.logout,
@@ -355,23 +527,42 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     ),
   );
 
+  void openOwnCashbox() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const CashboxBalancesScreen()),
+    );
+  }
+
+  /// Bottom bar tabs: an action opens a screen, a null action selects the tab.
+  List<(String, IconData, VoidCallback?)> get _tabs => [
+    ('الرئيسية', Icons.home, null),
+    if (canSeeMenuEntry(MenuEntry.transfersMenu))
+      ('الحوالات', Icons.swap_horiz, () => showTransfersMenu(context)),
+    // Employees reach their cashbox from the quick actions.
+    if (!FinExSession.isManager)
+      ('شراء / بيع', Icons.currency_exchange, openExchangeMenu)
+    else if (canSeeMenuEntry(MenuEntry.ownCashbox))
+      ('العملات', Icons.monetization_on_outlined, openOwnCashbox),
+    if (canSeeMenuEntry(MenuEntry.reports))
+      (
+        'التقارير',
+        Icons.bar_chart,
+        () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const ReportsScreen()),
+        ),
+      ),
+    if (canSeeMenuEntry(MenuEntry.myAttendance))
+      ('دوامي', Icons.access_time, openMyAttendance)
+    else if (FinExSession.isManager)
+      ('شراء / بيع', Icons.currency_exchange, openExchangeMenu),
+  ];
+
   void handleNavigation(int index) {
-    if (index == 1) {
-      showTransfersMenu(context);
-      return;
-    }
-    if (index == 2) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => const CashboxBalancesScreen()),
-      );
-      return;
-    }
-    if (index == 3) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => const ReportsScreen()),
-      );
+    final action = _tabs[index].$3;
+    if (action != null) {
+      action();
       return;
     }
 
@@ -383,12 +574,21 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FB),
+      backgroundColor: context.colors.background,
       drawer: _buildDrawer(),
-      endDrawer: const NotificationsPanel(),
+      endDrawer: NotificationsPanel(
+        controller: _notifications,
+        onOpen: _openNotification,
+      ),
+      onDrawerChanged: (open) {
+        if (!open) return;
+        _refreshPayoutRequests();
+        _refreshTransferRequests();
+      },
+      onEndDrawerChanged: (open) => _notifications.panelOpen = open,
 
       appBar: AppBar(
-        backgroundColor: navy,
+        backgroundColor: context.colors.bar,
         foregroundColor: Colors.white,
         centerTitle: true,
         title: const Text(
@@ -406,7 +606,16 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
           Builder(
             builder: (notificationContext) => IconButton(
               tooltip: 'الإشعارات',
-              icon: const Icon(Icons.notifications_outlined),
+              icon: ListenableBuilder(
+                listenable: _notifications,
+                builder: (_, child) => Badge(
+                  key: const ValueKey('unread-notifications'),
+                  isLabelVisible: _notifications.unread > 0,
+                  label: Text('${_notifications.unread}'),
+                  child: child,
+                ),
+                child: const Icon(Icons.notifications_outlined),
+              ),
               onPressed: () => Scaffold.of(notificationContext).openEndDrawer(),
             ),
           ),
@@ -418,13 +627,13 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
+            Text(
               'أرصدة الصندوق حسب العملة',
               textAlign: TextAlign.right,
               style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
-                color: navy,
+                color: context.colors.ink,
               ),
             ),
             const SizedBox(height: 10),
@@ -442,7 +651,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                   Text(
                     balancesError!,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.red),
+                    style: TextStyle(color: context.colors.danger),
                   ),
                   TextButton.icon(
                     onPressed: refreshBalances,
@@ -487,10 +696,10 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
               children: [
                 TextButton(
                   onPressed: openRates,
-                  child: const Text(
+                  child: Text(
                     'عرض الكل',
                     style: TextStyle(
-                      color: Color(0xFF00643D),
+                      color: context.colors.brandGreen,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -503,11 +712,11 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
             ),
             const SizedBox(height: 12),
             Card(
-              color: Colors.white,
+              color: context.colors.surface,
               elevation: 3,
               child: Column(
                 children: [
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.symmetric(horizontal: 12, vertical: 14),
                     child: Row(
                       children: [
@@ -517,7 +726,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                             'زوج العملات',
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
-                              color: navy,
+                              color: context.colors.ink,
                             ),
                           ),
                         ),
@@ -528,7 +737,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
-                              color: navy,
+                              color: context.colors.ink,
                             ),
                           ),
                         ),
@@ -539,7 +748,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
-                              color: navy,
+                              color: context.colors.ink,
                             ),
                           ),
                         ),
@@ -550,7 +759,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
-                              color: navy,
+                              color: context.colors.ink,
                             ),
                           ),
                         ),
@@ -577,47 +786,10 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
 
             const SizedBox(height: 16),
 
-            Row(
-              children: [
-                actionCard(
-                  'إصدار حوالة',
-                  Icons.north_east,
-                  Colors.green,
-                  onTap: openOutgoingTransfer,
-                ),
-                actionCard(
-                  'استلام حوالة',
-                  Icons.south_west,
-                  Colors.blue,
-                  onTap: openIncomingTransfer,
-                ),
-                actionCard(
-                  'شراء / بيع',
-                  Icons.currency_exchange,
-                  Colors.blue,
-                  onTap: openExchangeMenu,
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                actionCard(
-                  'الصندوق النقدي',
-                  Icons.account_balance_wallet_outlined,
-                  Colors.red,
-                ),
-                actionCard(
-                  'الزبائن',
-                  Icons.people_alt_outlined,
-                  Colors.grey,
-                  onTap: openCustomersMenu,
-                ),
-              ],
-            ),
+            ..._quickActionRows(),
             const SizedBox(height: 20),
-            ValueListenableBuilder<List<TransferRecord>>(
-              valueListenable: transferRecords,
+            ValueListenableBuilder<List<TransferView>>(
+              valueListenable: issuedTransfers,
               builder: (context, records, _) {
                 final now = DateTime.now();
                 final count = records
@@ -635,7 +807,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                     vertical: 17,
                   ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1955B5),
+                    color: context.colors.blueFill,
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Row(
@@ -668,42 +840,27 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
               },
             ),
             const SizedBox(height: 8),
-            const Text(
-              'العداد تجريبي للحوالات الصادرة المحفوظة في هذه الجلسة فقط.',
+            Text(
+              'الحوالات التي أصدرتها في هذه الجلسة وأكدها الخادم.',
               textAlign: TextAlign.right,
-              style: TextStyle(fontSize: 11, color: Colors.black54),
+              style: TextStyle(fontSize: 11, color: context.colors.muted),
             ),
           ],
         ),
       ),
 
       bottomNavigationBar: BottomNavigationBar(
-        currentIndex: selectedIndex,
+        currentIndex: selectedIndex.clamp(0, _tabs.length - 1),
         onTap: handleNavigation,
         type: BottomNavigationBarType.fixed,
-        backgroundColor: navy,
-        selectedItemColor: gold,
+        backgroundColor: context.colors.bar,
+        selectedItemColor: AppColors.gold,
         unselectedItemColor: Colors.white60,
         selectedFontSize: 11,
         unselectedFontSize: 11,
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.home), label: 'الرئيسية'),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.swap_horiz),
-            label: 'الحوالات',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.monetization_on_outlined),
-            label: 'العملات',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.bar_chart),
-            label: 'التقارير',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.more_horiz),
-            label: 'المزيد',
-          ),
+        items: [
+          for (final tab in _tabs)
+            BottomNavigationBarItem(icon: Icon(tab.$2), label: tab.$1),
         ],
       ),
     );
@@ -723,7 +880,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
       decoration: BoxDecoration(
-        color: const Color(0xFF00643D),
+        color: context.colors.greenFill,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
@@ -858,10 +1015,10 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                     ? Icons.arrow_downward
                     : Icons.trending_flat;
                 final color = p.direction == 'up'
-                    ? Colors.green
+                    ? context.colors.success
                     : p.direction == 'down'
-                    ? Colors.red
-                    : Colors.blueGrey;
+                    ? context.colors.danger
+                    : context.colors.neutral;
                 return Icon(icon, color: color, size: 20);
               },
             ),
@@ -869,6 +1026,68 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         ],
       ),
     );
+  }
+
+  /// Quick actions the user may use, three to a row.
+  List<Widget> _quickActionRows() {
+    final cards = [
+      if (canSeeMenuEntry(MenuEntry.myAttendance))
+        actionCard(
+          'دوامي',
+          Icons.access_time_filled_outlined,
+          context.colors.accent,
+          onTap: openMyAttendance,
+        ),
+      if (canSeeMenuEntry(MenuEntry.issueTransfer))
+        actionCard(
+          'إصدار حوالة',
+          Icons.north_east,
+          context.colors.success,
+          onTap: openOutgoingTransfer,
+        ),
+      if (canSeeMenuEntry(MenuEntry.payoutTransfer))
+        actionCard(
+          'استلام حوالة',
+          Icons.south_west,
+          context.colors.info,
+          onTap: openIncomingTransfer,
+        ),
+      // Managers buy and sell from the bottom bar.
+      if (canSeeMenuEntry(MenuEntry.attendanceManagement))
+        actionCard(
+          'حضور الموظفين',
+          Icons.how_to_reg_outlined,
+          context.colors.accent,
+          onTap: openAttendanceManagement,
+        )
+      else if (canSeeMenuEntry(MenuEntry.exchangeOperations))
+        actionCard(
+          'شراء / بيع',
+          Icons.currency_exchange,
+          context.colors.info,
+          onTap: openExchangeMenu,
+        ),
+      if (canSeeMenuEntry(MenuEntry.ownCashbox))
+        actionCard(
+          'الصندوق النقدي',
+          Icons.account_balance_wallet_outlined,
+          context.colors.danger,
+          onTap: openOwnCashbox,
+        ),
+      if (canSeeMenuEntry(MenuEntry.customers))
+        actionCard(
+          'الزبائن',
+          Icons.people_alt_outlined,
+          context.colors.muted,
+          onTap: openCustomersMenu,
+        ),
+    ];
+    return [
+      for (var start = 0; start < cards.length; start += 3) ...[
+        if (start > 0) const SizedBox(height: 10),
+        Row(children: cards.sublist(start, (start + 3).clamp(0, cards.length))),
+      ],
+    ];
   }
 
   Widget actionCard(
@@ -885,7 +1104,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
           margin: const EdgeInsets.symmetric(horizontal: 4),
           height: 84,
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: context.colors.surface,
             borderRadius: BorderRadius.circular(12),
             boxShadow: const [
               BoxShadow(

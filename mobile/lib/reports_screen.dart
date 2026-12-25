@@ -1,678 +1,317 @@
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
+import 'audit_logs_screen.dart';
+import 'cashboxes_screen.dart';
+import 'directory_report_screen.dart';
+import 'financial_statement_screen.dart';
+import 'services/exchange_service.dart';
+import 'services/financial_report_service.dart';
 import 'session_context.dart';
-import 'services/branch_service.dart';
+import 'transfers_archive_screen.dart';
 
-const _navy = Color(0xFF001329);
-const _gold = Color(0xFFFFB900);
-
+/// Every report opens the screen that reads it from the server. A report the
+/// server does not offer yet is listed as such and cannot be opened.
 class ReportsScreen extends StatefulWidget {
-  const ReportsScreen({super.key});
+  const ReportsScreen({super.key, this.exchangeService, this.financialService});
+
+  final ExchangeService? exchangeService;
+  final FinancialReportService? financialService;
 
   @override
   State<ReportsScreen> createState() => _ReportsScreenState();
 }
 
 class _ReportsScreenState extends State<ReportsScreen> {
-  int? expandedGroup;
+  String? _expanded;
 
-  static const categories = <_ReportGroup>[
-    _ReportGroup('الحوالات', Icons.swap_horiz, ['أرشيف الحوالات']),
+  Widget _exchanges(String title, {bool? quick}) => ExchangeReportScreen(
+    title: title,
+    quick: quick,
+    service: widget.exchangeService,
+  );
+
+  List<_ReportGroup> get _groups => [
+    // GET /transfers: issue_transfers or payout_transfers.
+    if (FinExSession.hasPermission('issue_transfers') ||
+        FinExSession.hasPermission('payout_transfers'))
+      _ReportGroup('الحوالات', Icons.swap_horiz, [
+        _Report('أرشيف الحوالات', () => const TransfersArchiveScreen()),
+      ]),
     _ReportGroup('حركات الصرافة', Icons.currency_exchange, [
-      'سجل البيع والشراء',
-      'العمليات السريعة',
-      'العمليات النقدية',
+      _Report('سجل البيع والشراء', () => _exchanges('سجل البيع والشراء')),
+      _Report(
+        'العمليات السريعة',
+        () => _exchanges('العمليات السريعة', quick: true),
+      ),
+      _Report(
+        'العمليات النقدية',
+        () => _exchanges('العمليات النقدية', quick: false),
+      ),
     ]),
+    // The statements of the own branch: view_financial_reports, like this list.
     _ReportGroup('التقارير المالية', Icons.account_balance_outlined, [
-      'قائمة المركز المالي',
-      'قائمة الدخل',
-      'أرصدة الصناديق حسب العملة',
+      _Report(
+        'قائمة المركز المالي',
+        () => FinancialStatementScreen.balanceSheet(
+          service: widget.financialService,
+        ),
+      ),
+      _Report(
+        'قائمة الدخل',
+        () => FinancialStatementScreen.income(service: widget.financialService),
+      ),
+      if (FinExSession.isManager)
+        _Report('أرصدة الصناديق حسب العملة', () => const CashboxesScreen()),
     ]),
-    _ReportGroup('الموظفون والفروع', Icons.groups_outlined, [
-      'أسماء الموظفين',
-      'عناوين المراكز والفروع',
-      'حركات الموظفين',
-    ]),
-    _ReportGroup('الأرشيف والرقابة', Icons.fact_check_outlined, [
-      'أرشيف جميع الحركات المالية',
-      'سجل التدقيق',
-    ]),
+    if (FinExSession.isManager) ...[
+      _ReportGroup('الموظفون والفروع', Icons.groups_outlined, [
+        _Report(
+          'أسماء الموظفين',
+          () => const DirectoryReportScreen.employees(),
+        ),
+        _Report(
+          'عناوين المراكز والفروع',
+          () => const DirectoryReportScreen.branches(),
+        ),
+        const _Report('حركات الموظفين'),
+      ]),
+      _ReportGroup('الأرشيف والرقابة', Icons.fact_check_outlined, [
+        _Report('سجل التدقيق', () => const AuditLogsScreen()),
+        const _Report('أرشيف جميع الحركات المالية'),
+      ]),
+    ],
   ];
+
+  Widget _reportTile(_Report report) {
+    final open = report.open;
+    return ListTile(
+      contentPadding: const EdgeInsetsDirectional.only(start: 50, end: 18),
+      enabled: open != null,
+      title: Text(report.name),
+      subtitle: open == null ? const Text('قيد التطوير') : null,
+      trailing: open == null ? null : const Icon(Icons.chevron_left),
+      onTap: open == null
+          ? null
+          : () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => open()),
+            ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text('التقارير'),
       centerTitle: true,
-      backgroundColor: _navy,
+      backgroundColor: context.colors.bar,
       foregroundColor: Colors.white,
     ),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        const Card(
-          color: Color(0xFFFFF5D9),
-          child: Padding(
-            padding: EdgeInsets.all(12),
-            child: Text(
-              'اختر نوع التقرير. البيانات الفعلية والتصدير يحتاجان إلى ربط التطبيق بالخادم وقاعدة البيانات.',
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        for (
-          var index = 0;
-          index < (FinExSession.isManager ? categories.length : 2);
-          index++
-        )
-          Card(
-            margin: const EdgeInsets.only(bottom: 10),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                ListTile(
-                  leading: Icon(categories[index].icon, color: _navy),
-                  title: Text(
-                    categories[index].name,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  trailing: Icon(
-                    expandedGroup == index
-                        ? Icons.keyboard_arrow_up
-                        : Icons.keyboard_arrow_down,
-                  ),
-                  onTap: () => setState(
-                    () => expandedGroup = expandedGroup == index ? null : index,
-                  ),
-                ),
-                if (expandedGroup == index)
-                  ...categories[index].reports.map(
-                    (report) => ListTile(
-                      contentPadding: const EdgeInsetsDirectional.only(
-                        start: 50,
-                        end: 18,
-                      ),
-                      title: Text(report),
-                      trailing: const Icon(Icons.chevron_left),
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ReportDetailsScreen(title: report),
+    body: !FinExSession.hasPermission('view_financial_reports')
+        ? const Center(child: Text('لا تملك صلاحية عرض التقارير'))
+        : ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              for (final group in _groups)
+                Card(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: Icon(group.icon, color: context.colors.ink),
+                        title: Text(
+                          group.name,
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        trailing: Icon(
+                          _expanded == group.name
+                              ? Icons.keyboard_arrow_up
+                              : Icons.keyboard_arrow_down,
+                        ),
+                        onTap: () => setState(
+                          () => _expanded = _expanded == group.name
+                              ? null
+                              : group.name,
                         ),
                       ),
-                    ),
+                      if (_expanded == group.name)
+                        ...group.reports.map(_reportTile),
+                    ],
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
-      ],
-    ),
   );
 }
 
 class _ReportGroup {
+  const _ReportGroup(this.name, this.icon, this.reports);
+
   final String name;
   final IconData icon;
-  final List<String> reports;
-  const _ReportGroup(this.name, this.icon, this.reports);
+  final List<_Report> reports;
 }
 
-class ReportDetailsScreen extends StatefulWidget {
+class _Report {
+  const _Report(this.name, [this.open]);
+
+  final String name;
+
+  /// Null while the server has no such report.
+  final Widget Function()? open;
+}
+
+/// The newest exchanges the server shows this user, for reading only.
+class ExchangeReportScreen extends StatefulWidget {
+  const ExchangeReportScreen({
+    super.key,
+    required this.title,
+    this.quick,
+    this.service,
+  });
+
+  /// As many as [ExchangeService.list] asks the server for.
+  static const listLimit = 100;
+
   final String title;
-  const ReportDetailsScreen({super.key, required this.title});
+
+  /// Only quick (true) or only cash (false) operations; null shows both.
+  final bool? quick;
+  final ExchangeService? service;
 
   @override
-  State<ReportDetailsScreen> createState() => _ReportDetailsScreenState();
+  State<ExchangeReportScreen> createState() => _ExchangeReportScreenState();
 }
 
-class _ReportDetailsScreenState extends State<ReportDetailsScreen> {
-  DateTime from = DateTime.now();
-  DateTime to = DateTime.now();
-  bool searched = false;
-  String transferFilter = 'all';
-  String operation = 'all';
-  String classification = 'all';
-  String boughtCurrency = 'all';
-  String soldCurrency = 'all';
+class _ExchangeReportScreenState extends State<ExchangeReportScreen> {
+  late final ExchangeService _service = widget.service ?? ExchangeService();
+  List<ExchangeRecord>? _records;
+  String? _error;
 
-  static const currencies = <String, String>{
-    'all': 'جميع العملات',
-    'USD': 'USD — دولار أمريكي',
-    'ILS': 'ILS — شيكل',
-    'JOD': 'JOD — دينار أردني',
-    'EUR': 'EUR — يورو',
-  };
-
-  bool get isExchangeReport => const [
-    'سجل البيع والشراء',
-    'العمليات السريعة',
-    'العمليات النقدية',
-  ].contains(widget.title);
-  bool get isBalanceSheet => widget.title == 'قائمة المركز المالي';
-  bool get isIncome => widget.title == 'قائمة الدخل';
-  bool get isBalances => widget.title == 'أرصدة الصناديق حسب العملة';
-  bool get isFinancial => isBalanceSheet || isIncome || isBalances;
-  int branch = -1;
-  String balanceCurrency = 'all';
-  bool _branchesLoading = true;
-  String? _branchLoadError;
-  final cashbox = TextEditingController();
+  /// Only purchases (true) or only sales (false); null shows both.
+  bool? _buy;
 
   @override
   void initState() {
     super.initState();
-    _loadBranches();
+    _load();
   }
 
-  Future<void> _loadBranches() async {
+  Future<void> _load() async {
+    List<ExchangeRecord>? records;
+    String? failure;
     try {
-      await BranchDirectory.refresh(force: true);
-    } catch (error) {
-      if (mounted) setState(() => _branchLoadError = error.toString());
-    } finally {
-      if (mounted) setState(() => _branchesLoading = false);
+      records = await _service.list();
+    } on TransferException catch (error) {
+      failure = error.message;
     }
-  }
-
-  @override
-  void dispose() {
-    cashbox.dispose();
-    super.dispose();
-  }
-
-  Widget branchFilter() => Column(
-    children: [
-      if (_branchesLoading) const LinearProgressIndicator(),
-      if (_branchLoadError != null)
-        ListTile(
-          title: Text(_branchLoadError!, textDirection: TextDirection.rtl),
-          trailing: IconButton(
-            onPressed: _loadBranches,
-            icon: const Icon(Icons.refresh),
-          ),
-        ),
-      ValueListenableBuilder<List<BranchRecord>>(
-        valueListenable: BranchDirectory.records,
-        builder: (context, records, _) {
-          final active = records.where((b) => b.active).toList();
-          return DropdownButtonFormField<int>(
-            key: ValueKey('report-branch-$branch-${active.length}'),
-            initialValue: active.any((b) => b.id == branch) ? branch : -1,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'الفرع',
-              border: OutlineInputBorder(),
-            ),
-            items: [
-              const DropdownMenuItem(value: -1, child: Text('جميع الفروع')),
-              ...active.map(
-                (b) => DropdownMenuItem(value: b.id, child: Text(b.name)),
-              ),
-            ],
-            onChanged: (v) => setState(() {
-              branch = v ?? -1;
-              cashbox.clear();
-              searched = false;
-            }),
-          );
-        },
-      ),
-    ],
-  );
-
-  Widget resultSection(String title, List<String> labels) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(fontWeight: FontWeight.bold, color: _navy),
-          ),
-          const Divider(),
-          for (final label in labels)
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              title: Text(label),
-              trailing: const Text('—'),
-            ),
-        ],
-      ),
-    ),
-  );
-
-  List<Widget> financialResults() => [
-    if (!isBalances) const Text('العملة المحاسبية: USD'),
-    if (isBalanceSheet) ...[
-      resultSection('الأصول', [
-        'النقد في الخزائن',
-        'النقد في الصناديق',
-        'مديونيات الزبائن',
-        'الأصول الثابتة',
-        'إجمالي الأصول',
-      ]),
-      resultSection('الالتزامات', [
-        'أرصدة الزبائن',
-        'الحوالات المستحقة',
-        'الضرائب والالتزامات الأخرى',
-        'إجمالي الالتزامات',
-      ]),
-      resultSection('حقوق الملكية', [
-        'رأس المال',
-        'الأرباح المتراكمة وصافي نتيجة الفترة',
-        'إجمالي حقوق الملكية',
-        'إجمالي الالتزامات وحقوق الملكية',
-        'فرق التوازن',
-      ]),
-    ],
-    if (isIncome) ...[
-      resultSection('الإيرادات', [
-        'أرباح الصرافة',
-        'عمولات الحوالات',
-        'إيرادات أخرى',
-        'إجمالي الإيرادات',
-      ]),
-      resultSection('المصاريف والخسائر', [
-        'الرواتب',
-        'الإيجار',
-        'الكهرباء والمياه',
-        'الإنترنت',
-        'خسائر الصرافة',
-        'مصاريف أخرى',
-        'مصروف الضرائب',
-        'إجمالي المصاريف والخسائر',
-      ]),
-      resultSection('صافي الربح أو الخسارة', ['صافي النتيجة']),
-    ],
-    if (isBalances) ...[
-      resultSection('تفاصيل الصناديق', [
-        'الفرع',
-        'الموظف / الصندوق',
-        'حالة الصندوق',
-        'الرصيد حسب العملة',
-      ]),
-      resultSection(
-        'إجمالي الأرصدة حسب العملة',
-        currencies.keys
-            .where(
-              (c) =>
-                  c != 'all' &&
-                  (balanceCurrency == 'all' || balanceCurrency == c),
-            )
-            .toList(),
-      ),
-    ],
-  ];
-  bool get isTransferArchive => widget.title == 'أرشيف الحوالات';
-
-  String _format(DateTime d) =>
-      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-
-  Future<void> _pick(bool start) async {
-    final chosen = await showDatePicker(
-      context: context,
-      initialDate: start ? from : to,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2100),
-    );
-    if (chosen == null || !mounted) return;
+    if (!mounted) return;
+    // After a failure no older list stays on screen as if it were current.
     setState(() {
-      if (start) {
-        from = chosen;
-      } else {
-        to = chosen;
-      }
-      searched = false;
+      _records = records;
+      _error = failure;
     });
   }
 
-  Widget _choice(
-    String label,
-    String value,
-    String current,
-    ValueChanged<String> onChanged,
-  ) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: value == current,
-      selectedColor: const Color(0xFFFFE7A0),
-      onSelected: (_) => setState(() {
-        onChanged(value);
-        searched = false;
-      }),
-    );
-  }
+  Widget _choice(String label, bool? value) => ChoiceChip(
+    label: Text(label),
+    selected: _buy == value,
+    selectedColor: context.colors.selected,
+    onSelected: (_) => setState(() => _buy = value),
+  );
 
-  Widget _currencyDropdown(
-    String label,
-    String value,
-    ValueChanged<String> onChanged,
-  ) {
-    return DropdownButtonFormField<String>(
-      key: ValueKey('$label-$value'),
-      initialValue: value,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText: label,
-        border: const OutlineInputBorder(),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 14,
+  Widget _card(ExchangeRecord record) {
+    final time = record.createdAt;
+    String two(int value) => value.toString().padLeft(2, '0');
+    return Card(
+      child: ListTile(
+        title: Text(
+          '#${record.id} • ${record.isBuy ? 'شراء' : 'بيع'} '
+          '${record.isQuick ? 'سريع' : 'نقدي'} • ${record.statusLabel}',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        subtitle: Text(
+          [
+            'الشركة تستلم: ${record.received}',
+            'الشركة تدفع: ${record.paid}',
+            'سعر الصرف: ${record.rate}',
+            if (record.customerName != null) 'الزبون: ${record.customerName}',
+            'الموظف: ${record.employeeName}',
+            '${time.year}-${two(time.month)}-${two(time.day)} '
+                '${two(time.hour)}:${two(time.minute)}',
+          ].join('\n'),
         ),
       ),
-      items: currencies.entries
-          .map(
-            (entry) => DropdownMenuItem<String>(
-              value: entry.key,
-              child: Text(entry.value),
-            ),
-          )
-          .toList(),
-      onChanged: (next) {
-        if (next == null) return;
-        setState(() {
-          onChanged(next);
-          searched = false;
-        });
-      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!FinExSession.hasPermission('view_financial_reports')) {
-      return Scaffold(
-        appBar: AppBar(title: Text(widget.title)),
-        body: const Center(child: Text('هذا التقرير للمدير فقط')),
-      );
-    }
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-        centerTitle: true,
-        backgroundColor: _navy,
-        foregroundColor: Colors.white,
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (FinExSession.isManager) ...[
-            branchFilter(),
-            const SizedBox(height: 12),
-            if (isBalances || isExchangeReport || isTransferArchive) ...[
-              TextField(
-                controller: cashbox,
-                onChanged: (_) => setState(() => searched = false),
-                decoration: const InputDecoration(
-                  labelText: 'الموظف / الصندوق (اختياري للمعاينة)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-          ] else ...[
-            Card(
-              child: ListTile(
-                title: const Text('نطاق التقرير: صندوقي فقط'),
-                subtitle: Text(
-                  FinExSession.hasActiveCashbox
-                      ? '${FinExSession.branchName ?? ''} — ${FinExSession.cashboxName ?? FinExSession.cashboxId}'
-                      : 'لم يتم تحديد صندوق موثق من الخادم',
-                ),
-              ),
-            ),
-          ],
-          if (isBalances)
-            _currencyDropdown(
-              'العملة',
-              balanceCurrency,
-              (v) => balanceCurrency = v,
-            ),
-          if (isTransferArchive) ...[
-            const Text(
-              'أرشيف موحد للحوالات الصادرة والواردة والمعلقة، مع إمكانية عرض الكل أو تحديد نوع الحوالة.',
-              style: TextStyle(color: Colors.black54),
-            ),
-            const SizedBox(height: 16),
-          ],
-          if (isExchangeReport) ...[
-            const Text(
-              'سجل موحد لعمليات شراء وبيع العملات، سواء كانت سريعة أو نقدية.',
-              style: TextStyle(color: Colors.black54),
-            ),
-            const SizedBox(height: 16),
-          ],
-          if (!isBalances) ...[
-            Text(
-              isBalanceSheet ? 'كما في تاريخ' : 'الفترة الزمنية',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            if (isBalanceSheet)
-              OutlinedButton.icon(
-                onPressed: () => _pick(false),
-                icon: const Icon(Icons.calendar_today_outlined),
-                label: Text(_format(to)),
-              )
-            else
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _pick(true),
-                      icon: const Icon(Icons.calendar_today_outlined, size: 17),
-                      label: Text(
-                        'من: ${_format(from)}',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _pick(false),
-                      icon: const Icon(Icons.calendar_today_outlined, size: 17),
-                      label: Text(
-                        'إلى: ${_format(to)}',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-          ],
-          if (isTransferArchive) ...[
-            const SizedBox(height: 22),
-            const Text(
-              'نوع الحوالات',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 5,
-              children: [
-                _choice(
-                  'الكل',
-                  'all',
-                  transferFilter,
-                  (v) => transferFilter = v,
-                ),
-                _choice(
-                  'صادرة',
-                  'outgoing',
-                  transferFilter,
-                  (v) => transferFilter = v,
-                ),
-                _choice(
-                  'واردة',
-                  'incoming',
-                  transferFilter,
-                  (v) => transferFilter = v,
-                ),
-                _choice(
-                  'معلقة',
-                  'pending',
-                  transferFilter,
-                  (v) => transferFilter = v,
-                ),
-              ],
-            ),
-          ],
-          if (isExchangeReport) ...[
-            const SizedBox(height: 22),
-            const Text(
-              'نوع العملية',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 5,
-              children: [
-                _choice('الكل', 'all', operation, (v) => operation = v),
-                _choice('شراء', 'buy', operation, (v) => operation = v),
-                _choice('بيع', 'sell', operation, (v) => operation = v),
-              ],
-            ),
-            const SizedBox(height: 18),
-            if (widget.title == 'سجل البيع والشراء') ...[
-              const Text(
-                'تصنيف العملية',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 8),
+    final records = _records;
+    final shown = [
+      for (final record in records ?? const <ExchangeRecord>[])
+        if ((widget.quick == null || record.isQuick == widget.quick) &&
+            (_buy == null || record.isBuy == _buy))
+          record,
+    ];
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(widget.title),
+          centerTitle: true,
+          backgroundColor: context.colors.bar,
+          foregroundColor: Colors.white,
+        ),
+        body: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
               Wrap(
                 spacing: 8,
-                runSpacing: 5,
                 children: [
-                  _choice(
-                    'الكل',
-                    'all',
-                    classification,
-                    (v) => classification = v,
-                  ),
-                  _choice(
-                    'سريعة',
-                    'quick',
-                    classification,
-                    (v) => classification = v,
-                  ),
-                  _choice(
-                    'نقدية',
-                    'cash',
-                    classification,
-                    (v) => classification = v,
-                  ),
+                  _choice('الكل', null),
+                  _choice('شراء', true),
+                  _choice('بيع', false),
                 ],
               ),
-            ] else
-              Text(widget.title),
-            const SizedBox(height: 20),
-            _currencyDropdown(
-              'العملة التي اشترتها الشركة',
-              boughtCurrency,
-              (v) => boughtCurrency = v,
-            ),
-            const SizedBox(height: 14),
-            _currencyDropdown(
-              'العملة التي باعتها الشركة',
-              soldCurrency,
-              (v) => soldCurrency = v,
-            ),
-          ],
-          const SizedBox(height: 22),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: _gold,
-              foregroundColor: _navy,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-            ),
-            onPressed: () {
-              if (!isBalanceSheet &&
-                  !isBalances &&
-                  DateUtils.dateOnly(from).isAfter(DateUtils.dateOnly(to))) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'تاريخ البداية يجب ألا يكون بعد تاريخ النهاية',
-                    ),
-                  ),
-                );
-                return;
-              }
-              if (isExchangeReport &&
-                  boughtCurrency != 'all' &&
-                  boughtCurrency == soldCurrency) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'العملة المشتراة والمباعة لا يمكن أن تكونا نفس العملة',
-                    ),
-                  ),
-                );
-                return;
-              }
-              if (!FinExSession.isManager && !FinExSession.hasActiveCashbox) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('يتطلب التقرير صندوقاً موثقاً من الخادم'),
-                  ),
-                );
-                return;
-              }
-              setState(() => searched = true);
-            },
-            icon: const Icon(Icons.search),
-            label: const Text('عرض التقرير'),
-          ),
-          const SizedBox(height: 24),
-          if (isFinancial) ...financialResults(),
-          if (searched) ...[
-            const Card(
-              color: Color(0xFFFFF5D9),
-              child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Text(
-                  'تم تحديد فلاتر التقرير، لكن لم يتم تحميل سجلات من الخادم بعد. لا يعني ذلك عدم وجود حركات. عرض النتائج الحقيقية يحتاج إلى ربط Backend وPostgreSQL.',
+              const SizedBox(height: 12),
+              if (_error != null) ...[
+                Text(
+                  _error!,
                   textAlign: TextAlign.center,
+                  style: TextStyle(color: context.colors.danger),
                 ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            const Text(
-              'تصدير التقرير',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: null,
-                    icon: const Icon(Icons.picture_as_pdf_outlined),
-                    label: const Text('PDF'),
+                TextButton.icon(
+                  onPressed: _load,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('إعادة المحاولة'),
+                ),
+              ] else if (records == null)
+                const LinearProgressIndicator()
+              else ...[
+                if (records.length >= ExchangeReportScreen.listLimit)
+                  Text(
+                    'يبحث هذا التقرير في أحدث ${ExchangeReportScreen.listLimit} '
+                    'عملية صرافة فقط، وقد توجد عمليات أقدم.',
+                    style: TextStyle(fontSize: 12, color: context.colors.muted),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: null,
-                    icon: const Icon(Icons.table_chart_outlined),
-                    label: const Text('Excel'),
+                if (shown.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(28),
+                    child: Text(
+                      'لا توجد عمليات مطابقة.',
+                      textAlign: TextAlign.center,
+                    ),
                   ),
-                ),
+                for (final record in shown) _card(record),
               ],
-            ),
-            const Text(
-              'سيتم تفعيل التصدير بعد توفر نتائج التقرير الفعلية.',
-              style: TextStyle(fontSize: 12, color: Colors.black54),
-            ),
-          ] else
-            const Center(child: Text('حدد الفلاتر ثم اضغط عرض التقرير')),
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }

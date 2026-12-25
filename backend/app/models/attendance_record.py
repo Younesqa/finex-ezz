@@ -3,12 +3,15 @@ from decimal import Decimal
 
 from sqlalchemy import (
     CheckConstraint,
+    Computed,
     DateTime,
     ForeignKey,
     Identity,
     Index,
     Integer,
     Numeric,
+    String,
+    UniqueConstraint,
     func,
     text,
 )
@@ -36,8 +39,22 @@ class AttendanceRecord(Base):
             "uq_attendance_open_user",
             "user_id",
             unique=True,
-            postgresql_where=text("checked_out_at IS NULL"),
-            sqlite_where=text("checked_out_at IS NULL"),
+            postgresql_where=text("status = 'open'"),
+            sqlite_where=text("status = 'open'"),
+        ),
+        CheckConstraint(
+            "status IN ('open', 'closed', 'needs_review')",
+            name="ck_attendance_status",
+        ),
+        CheckConstraint(
+            "(status = 'closed') = (checked_out_at IS NOT NULL)",
+            name="ck_attendance_closed_has_checkout",
+        ),
+        UniqueConstraint(
+            "attendance_id",
+            "user_id",
+            "branch_id",
+            name="uq_attendance_id_user_branch",
         ),
         Index("ix_attendance_branch_checked_in", "branch_id", "checked_in_at"),
         Index("ix_attendance_user_checked_in", "user_id", "checked_in_at"),
@@ -81,3 +98,21 @@ class AttendanceRecord(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    # open, closed or needs_review: an open session that lasted too long.
+    status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="open",
+        server_default="open",
+    )
+    approval_status: Mapped[str | None] = mapped_column(
+        String(20),
+        Computed(
+            "CASE WHEN approved_hours IS NULL THEN 'pending' ELSE 'approved' END",
+            persisted=True,
+        ),
+    )
+    # The pay frozen at approval. A database trigger fills it; the API account cannot.
+    hourly_rate: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    pay_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    currency_code: Mapped[str | None] = mapped_column(String(3), nullable=True)

@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mobile/services/api_client.dart';
+import 'package:mobile/services/auth_service.dart';
+import 'package:mobile/services/session_manager.dart';
 import 'package:mobile/services/user_service.dart';
 
 void main() {
@@ -40,7 +42,7 @@ void main() {
       fullNameArabic: 'عز الموظف',
       fullNameEnglish: null,
       identityNumber: '123456789',
-      phone: '+970590000001',
+      phone: '0590000001',
       address: 'رام الله',
       branchId: 7,
       role: 'employee',
@@ -84,7 +86,7 @@ void main() {
           fullNameArabic: 'عز الموظف',
           fullNameEnglish: null,
           identityNumber: '123456789',
-          phone: '+970590000001',
+          phone: '0590000001',
           address: 'رام الله',
           branchId: 7,
           role: 'employee',
@@ -99,7 +101,7 @@ void main() {
       throwsA(
         predicate<Object>(
           (error) => error.toString().contains(
-            'Identity number must be exactly 9 English digits',
+            'رقم الهوية: يجب أن يتكون من 9 أرقام إنجليزية.',
           ),
         ),
       ),
@@ -115,7 +117,7 @@ Map<String, dynamic> _employeeJson() => {
   'full_name_en': 'Ezz Employee',
   'identity_number': '123456789',
   'has_id_image': true,
-  'phone': '+970590000001',
+  'phone': '0590000001',
   'address': 'رام الله',
   'username': 'ezz.employee',
   'role': 'employee',
@@ -135,7 +137,14 @@ http.Response _jsonResponse(Object body, int statusCode) => http.Response.bytes(
 );
 
 class _StubApiClient extends ApiClient {
-  _StubApiClient({this.getResponse, this.postResponse, this.patchResponse});
+  _StubApiClient({
+    this.getResponse,
+    this.postResponse,
+    this.patchResponse,
+  }) : super(
+          authService: _FakeAuthService(),
+          sessionManager: _FakeSessionManager(_FakeAuthService()),
+        );
 
   final http.Response? getResponse;
   final http.Response? postResponse;
@@ -155,6 +164,7 @@ class _StubApiClient extends ApiClient {
     Uri uri, {
     Map<String, String>? headers,
     Object? body,
+    Duration? requestTimeout,
   }) async {
     lastUri = uri;
     lastBody = body;
@@ -173,4 +183,41 @@ class _StubApiClient extends ApiClient {
     lastHeaders = headers;
     return patchResponse!;
   }
+}
+
+class _FakeAuthService extends AuthService {
+  _FakeAuthService() : super(storage: _FakeTokenStorage());
+
+  @override
+  Future<String?> getAccessToken() async => 'fake-token';
+
+  @override
+  Future<AuthTokenSnapshot> getAccessTokenSnapshot() async =>
+      AuthTokenSnapshot(accessToken: 'fake-token', sessionGeneration: 1);
+
+  @override
+  Future<RefreshOutcome> refreshAccessTokenWithOutcome() async =>
+      RefreshOutcome.refreshed;
+}
+
+class _FakeTokenStorage implements AuthTokenStorage {
+  @override
+  Future<String?> read(String key) async => null;
+
+  @override
+  Future<void> write(String key, String value) async {}
+
+  @override
+  Future<void> delete(String key) async {}
+}
+
+class _FakeSessionManager extends SessionManager {
+  _FakeSessionManager(AuthService authService) : super(authService: authService);
+
+  @override
+  Future<SessionExpirationResult> handleSessionExpired(int sessionGeneration) async =>
+      const SessionExpirationResult(
+        sessionWasCurrent: false,
+        localCredentialsCleared: false,
+      );
 }

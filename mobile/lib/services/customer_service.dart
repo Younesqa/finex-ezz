@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'api_client.dart';
 import 'api_config.dart';
+import 'api_errors.dart';
 
 class CustomerModel {
   final int customerId;
@@ -505,12 +506,8 @@ class CustomerService {
     }
   }
 
-  Exception _apiError(dynamic data, String fallback) {
-    if (data is Map && data['detail'] != null) {
-      return Exception(data['detail'].toString());
-    }
-    return Exception(fallback);
-  }
+  ApiFailure _apiError(dynamic data, String fallback) =>
+      ApiFailure(data, fallback);
 }
 
 int? _asInt(dynamic value) {

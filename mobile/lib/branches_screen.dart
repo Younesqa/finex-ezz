@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
+import 'phone_number_field.dart';
 import 'services/branch_service.dart';
 import 'session_context.dart';
-
-const _navy = Color(0xFF001329);
-const _gold = Color(0xFFFFB900);
+import 'services/api_errors.dart';
 
 class BranchesScreen extends StatefulWidget {
   const BranchesScreen({super.key, this.branchService});
@@ -16,7 +16,7 @@ class BranchesScreen extends StatefulWidget {
 }
 
 class _BranchesScreenState extends State<BranchesScreen> {
-  final _form = GlobalKey<FormState>();
+  var _form = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _location = TextEditingController();
   final _phone = TextEditingController();
@@ -60,7 +60,7 @@ class _BranchesScreenState extends State<BranchesScreen> {
         service: _branchService,
       );
     } catch (error) {
-      if (mounted) setState(() => _loadError = error.toString());
+      if (mounted) setState(() => _loadError = errorMessage(error));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -88,12 +88,14 @@ class _BranchesScreenState extends State<BranchesScreen> {
   }
 
   void _clearForm() {
-    _form.currentState?.reset();
     _name.clear();
     _location.clear();
     _phone.clear();
     _email.clear();
+    // New fields instead of Form.reset(), which would leave each field holding
+    // the text it was last built with and validating that instead of ''.
     setState(() {
+      _form = GlobalKey<FormState>();
       _editingBranchId = null;
       _newBranchActive = true;
     });
@@ -160,8 +162,8 @@ class _BranchesScreenState extends State<BranchesScreen> {
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text(error.toString(), textDirection: TextDirection.rtl),
-          backgroundColor: Colors.redAccent,
+          content: Text(errorMessage(error), textDirection: TextDirection.rtl),
+          backgroundColor: context.colors.dangerFill,
         ),
       );
   }
@@ -185,7 +187,7 @@ class _BranchesScreenState extends State<BranchesScreen> {
         decoration: InputDecoration(
           labelText: label,
           filled: true,
-          fillColor: Colors.white,
+          fillColor: context.colors.field,
           border: const OutlineInputBorder(),
         ),
       ),
@@ -200,11 +202,11 @@ class _BranchesScreenState extends State<BranchesScreen> {
 
     final branches = BranchDirectory.records.value;
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FB),
+      backgroundColor: context.colors.background,
       appBar: AppBar(
         title: const Text('إدارة الفروع'),
         centerTitle: true,
-        backgroundColor: _navy,
+        backgroundColor: context.colors.bar,
         foregroundColor: Colors.white,
         actions: [
           IconButton(
@@ -230,11 +232,19 @@ class _BranchesScreenState extends State<BranchesScreen> {
               children: [
                 _textField(_name, 'اسم الفرع *', maxLength: 100),
                 _textField(_location, 'الموقع / العنوان *', maxLength: 255),
-                _textField(
-                  _phone,
-                  'رقم جوال أو هاتف الفرع *',
-                  keyboardType: TextInputType.phone,
-                  maxLength: 20,
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: PhoneNumberField(
+                    controller: _phone,
+                    allowLandline: true,
+                    textAlign: TextAlign.right,
+                    decoration: InputDecoration(
+                      labelText: 'رقم هاتف الفرع (محمول أو أرضي) *',
+                      filled: true,
+                      fillColor: context.colors.field,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
                 ),
                 _textField(
                   _email,
@@ -273,8 +283,8 @@ class _BranchesScreenState extends State<BranchesScreen> {
               _editingBranchId == null ? 'إضافة الفرع' : 'حفظ التعديلات',
             ),
             style: ElevatedButton.styleFrom(
-              backgroundColor: _gold,
-              foregroundColor: _navy,
+              backgroundColor: AppColors.gold,
+              foregroundColor: AppColors.onGold,
               minimumSize: const Size.fromHeight(50),
             ),
           ),

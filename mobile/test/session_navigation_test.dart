@@ -69,7 +69,7 @@ void main() {
     expect(find.byType(LoginScreen), findsOneWidget);
     expect(find.byType(EmployeeDashboard), findsNothing);
     expect(navigatorKey.currentState!.canPop(), isFalse);
-  });
+  }, timeout: _testTimeout);
 
   testWidgets('expiration from a nested screen removes the whole route stack', (
     tester,
@@ -91,7 +91,7 @@ void main() {
     expect(find.byType(EmployeeDashboard), findsNothing);
     expect(find.byType(LoginScreen), findsOneWidget);
     expect(navigatorKey.currentState!.canPop(), isFalse);
-  });
+  }, timeout: _testTimeout);
 
   testWidgets(
     'simultaneous expiration events for one generation navigate once',
@@ -113,6 +113,7 @@ void main() {
       expect(find.byType(LoginScreen), findsOneWidget);
       expect(navigatorKey.currentState!.canPop(), isFalse);
     },
+    timeout: _testTimeout,
   );
 
   testWidgets('expiration from an old generation cannot dismiss a new Login', (
@@ -129,12 +130,19 @@ void main() {
         username: 'new-user',
       ),
     );
-    await _withClient(
-      client,
-      () =>
-          auth.login(username: 'new-user', password: 'pass', rememberMe: true),
+    await _real(
+      tester,
+      () => _withClient(
+        client,
+        () => auth.login(
+          username: 'new-user',
+          password: 'pass',
+          rememberMe: true,
+        ),
+      ),
     );
-    manager.currentGeneration = oldGeneration + 1;
+    expect(auth.currentSessionGeneration, oldGeneration + 1);
+    manager.currentGeneration = auth.currentSessionGeneration;
     FinExSession.setVerifiedSession(
       user: 'new-user',
       branch: '2',
@@ -148,7 +156,8 @@ void main() {
     expect(find.byType(EmployeeDashboard), findsOneWidget);
     expect(FinExSession.username, 'new-user');
     expect(storage.values['access_token'], 'new-access');
-  });
+    expect(storage.values['refresh_token'], 'new-refresh');
+  }, timeout: _testTimeout);
 
   testWidgets('generation changed while validating cancels navigation', (
     tester,
@@ -168,7 +177,7 @@ void main() {
 
     expect(find.byType(EmployeeDashboard), findsOneWidget);
     expect(find.byType(LoginScreen), findsNothing);
-  });
+  }, timeout: _testTimeout);
 
   testWidgets('event while Login is already current does not add a route', (
     tester,
@@ -183,7 +192,7 @@ void main() {
     expect(observer.pushed.single.settings.name, LoginScreen.routeName);
     expect(find.byType(LoginScreen), findsOneWidget);
     expect(navigatorKey.currentState!.canPop(), isFalse);
-  });
+  }, timeout: _testTimeout);
 
   testWidgets(
     'manual Logout route is not followed by automatic duplicate navigation',
@@ -194,20 +203,24 @@ void main() {
       await _push(tester, navigatorKey, const EmployeeDashboard(), '/employee');
       final oldGeneration = manager.currentGeneration;
 
+      final logoutBodies = <Object?>[];
       final client = MockClient((request) async {
-        print('CHECK 3: MockClient received request');
         expect(request.url.path, '/auth/logout');
+        logoutBodies.add(jsonDecode(request.body));
         return _logoutResponse();
       });
-      print('CHECK 1: before logout');
 
-      final result = await _withClient(
-        client,
-        auth.logout,
-      ).timeout(const Duration(seconds: 5));
+      final result = await _real(
+        tester,
+        () => _withClient(client, auth.logout),
+      );
 
-      print('CHECK 2: logout completed');
-      manager.currentGeneration++;
+      expect(result.serverAcknowledged, isTrue);
+      expect(logoutBodies, [
+        {'refresh_token': 'old-refresh'},
+      ]);
+      expect(auth.currentSessionGeneration, oldGeneration + 1);
+      manager.currentGeneration = auth.currentSessionGeneration;
       FinExSession.clear();
       navigatorKey.currentState!.pushAndRemoveUntil<void>(
         MaterialPageRoute<void>(
@@ -228,7 +241,9 @@ void main() {
       );
       expect(find.byType(LoginScreen), findsOneWidget);
       expect(navigatorKey.currentState!.canPop(), isFalse);
+      expect(storage.values, isEmpty);
     },
+    timeout: _testTimeout,
   );
 
   testWidgets(
@@ -239,9 +254,13 @@ void main() {
       await _pumpApp(tester, navigatorKey, observer);
       await _push(tester, navigatorKey, const EmployeeDashboard(), '/employee');
       final oldGeneration = manager.currentGeneration;
-      final refreshStarted = Completer<void>();
-      final finishRefresh = Completer<http.Response>();
+      // Created inside the real-clock section below: a Completer made in the
+      // fake zone would resume its listeners only when the fake clock pumps.
+      late Completer<void> refreshStarted;
+      late Completer<http.Response> finishRefresh;
+      final paths = <String>[];
       final client = MockClient((request) async {
+        paths.add(request.url.path);
         if (request.url.path == '/auth/refresh') {
           refreshStarted.complete();
           return finishRefresh.future;
@@ -261,38 +280,54 @@ void main() {
         client: client,
       );
 
-      final request = _withClient(
-        client,
-        () => api.get(Uri.parse('https://example.test/protected')),
-      );
-      await refreshStarted.future;
-      final login = _withClient(
-        client,
-        () => auth.login(
-          username: 'new-user',
-          password: 'pass',
-          rememberMe: true,
-        ),
-      );
-      finishRefresh.complete(http.Response('expired refresh token', 401));
-
-      await expectLater(
-        request,
-        throwsA(isA<SessionExpired>()),
-      ).timeout(const Duration(seconds: 2));
-      await login.timeout(const Duration(seconds: 2));
+      await _real(tester, () async {
+        refreshStarted = Completer<void>();
+        finishRefresh = Completer<http.Response>();
+        final request = _withClient(
+          client,
+          () => api.get(Uri.parse('https://example.test/protected')),
+        );
+        final requestFails = expectLater(
+          request,
+          throwsA(isA<SessionExpired>()),
+        );
+        await refreshStarted.future.timeout(_step);
+        // Login is queued behind the Refresh that is still waiting for its
+        // response; the stale expiration cleanup is queued behind Login.
+        final login = _withClient(
+          client,
+          () => auth.login(
+            username: 'new-user',
+            password: 'pass',
+            rememberMe: true,
+          ),
+        );
+        finishRefresh.complete(http.Response('expired refresh token', 401));
+        await requestFails.timeout(_step);
+        await login.timeout(_step);
+      });
+      expect(paths, ['/protected', '/auth/refresh', '/auth/login']);
+      expect(auth.currentSessionGeneration, oldGeneration + 1);
+      expect(manager.expirationResults, hasLength(1));
+      expect(manager.expirationResults.single.sessionWasCurrent, isFalse);
+      manager.currentGeneration = auth.currentSessionGeneration;
       FinExSession.setVerifiedSession(
         user: 'new-user',
         branch: '2',
         branchLabel: 'Branch 2',
       );
+      // The old generation's expiration must not navigate the new session.
+      manager.emitExpired(oldGeneration);
       await _pumpFrames(tester);
 
-      expect(manager.currentGeneration, oldGeneration + 1);
       expect(observer.pushed.last.settings.name, '/employee');
       expect(find.byType(EmployeeDashboard), findsOneWidget);
+      expect(find.byType(LoginScreen), findsNothing);
+      expect(FinExSession.username, 'new-user');
       expect(storage.values['access_token'], 'login-after-refresh-access');
+      expect(storage.values['refresh_token'], 'login-after-refresh-token');
     },
+    timeout: _testTimeout,
   );
 
   testWidgets('expiration from Manager Dashboard resets stack to Login', (
@@ -309,7 +344,50 @@ void main() {
     expect(find.byType(ManagerDashboard), findsNothing);
     expect(navigatorKey.currentState!.canPop(), isFalse);
     expect(observer.pushed.last.settings.name, LoginScreen.routeName);
+  }, timeout: _testTimeout);
+}
+
+/// A hung test fails on its own instead of blocking the tests after it.
+const _testTimeout = Timeout(Duration(seconds: 30));
+
+/// Upper bound for one awaited authentication step on the real clock.
+const _step = Duration(seconds: 5);
+
+/// Runs AuthService work on the real event loop.
+///
+/// AuthService serialises operations through a static queue whose futures can
+/// complete outside testWidgets' fake-async zone (setUp creates them). Awaiting
+/// them in the test body never resumes, because the fake zone only drains its
+/// work while the test pumps, and its timeouts never fire on the fake clock.
+///
+/// Screens already on the stack (the dashboards load data on open) may have
+/// queued AuthService work that only advances while the fake clock is pumped;
+/// that work is drained first so it cannot block the queue during [body].
+Future<T> _real<T>(WidgetTester tester, Future<T> Function() body) async {
+  await _drainAuthQueue(tester);
+  Object? failure;
+  final result = await tester.runAsync(() async {
+    try {
+      return await body().timeout(_step);
+    } catch (error) {
+      failure = error;
+      return null;
+    }
   });
+  if (failure != null) fail('Authentication step failed: $failure');
+  return result as T;
+}
+
+/// Alternates the real event loop and the fake clock until every operation
+/// queued in AuthService before this call has finished.
+Future<void> _drainAuthQueue(WidgetTester tester) async {
+  var drained = false;
+  unawaited(auth.getAccessTokenSnapshot().whenComplete(() => drained = true));
+  for (var round = 0; round < 100 && !drained; round++) {
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+  }
+  expect(drained, isTrue, reason: 'AuthService queue did not drain');
 }
 
 Future<void> _pumpApp(
@@ -413,6 +491,18 @@ class NavigationSessionManager extends SessionManager {
   bool isCurrentSessionGenerationNow(int sessionGeneration) =>
       currentGeneration == sessionGeneration;
 
+  /// What the real SessionManager decided for each confirmed expiration.
+  final List<SessionExpirationResult> expirationResults = [];
+
+  @override
+  Future<SessionExpirationResult> handleSessionExpired(
+    int sessionGeneration,
+  ) async {
+    final result = await super.handleSessionExpired(sessionGeneration);
+    expirationResults.add(result);
+    return result;
+  }
+
   void emitExpired(int sessionGeneration) {
     _navigationEvents.add(
       SessionExpiredEvent(
@@ -433,12 +523,7 @@ class MemoryTokenStorage implements AuthTokenStorage {
   final Map<String, String> values = {};
 
   @override
-  Future<String?> read(String key) async {
-    print('STORAGE READ: started - $key');
-    final value = values[key];
-    print('STORAGE READ: completed - $key - ${value != null}');
-    return value;
-  }
+  Future<String?> read(String key) async => values[key];
 
   @override
   Future<void> write(String key, String value) async {

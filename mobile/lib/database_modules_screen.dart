@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'app_theme.dart';
 import 'session_context.dart';
 import 'users_screen.dart';
 import 'branches_screen.dart';
@@ -8,9 +9,6 @@ import 'system_settings_screen.dart';
 import 'cashboxes_screen.dart';
 import 'approvals_screen.dart';
 import 'audit_logs_screen.dart';
-
-const _navy = Color(0xFF001329);
-const _gold = Color(0xFFFFB900);
 
 /// ERD module navigator. No database operations occur in this screen.
 class DatabaseModulesScreen extends StatelessWidget {
@@ -30,18 +28,18 @@ class DatabaseModulesScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!FinExSession.hasPermission('manage_users')) {
       return Scaffold(
-        appBar: AppBar(title: const Text('غير مصرح'), backgroundColor: _navy, foregroundColor: Colors.white),
+        appBar: AppBar(title: const Text('غير مصرح'), backgroundColor: context.colors.bar, foregroundColor: Colors.white),
         body: const Center(child: Text('هذا القسم مخصص للمدير فقط.')),
       );
     }
     return Scaffold(
-    backgroundColor: const Color(0xFFF8F9FB),
-    appBar: AppBar(title: const Text('وحدات قاعدة بيانات FinEx'), centerTitle: true, backgroundColor: _navy, foregroundColor: Colors.white),
+    backgroundColor: context.colors.background,
+    appBar: AppBar(title: const Text('وحدات قاعدة بيانات FinEx'), centerTitle: true, backgroundColor: context.colors.bar, foregroundColor: Colors.white),
     body: ListView(padding: const EdgeInsets.all(14), children: [
       for (final group in modules.map((m) => m.group).toSet()) ...[
-        Padding(padding: const EdgeInsets.fromLTRB(8, 18, 8, 8), child: Text(group, textAlign: TextAlign.right, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _navy))),
+        Padding(padding: const EdgeInsets.fromLTRB(8, 18, 8, 8), child: Text(group, textAlign: TextAlign.right, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.colors.ink))),
         for (final m in modules.where((m) => m.group == group)) Card(child: ListTile(
-          leading: Icon(m.internal ? Icons.shield_outlined : Icons.table_chart_outlined, color: _navy),
+          leading: Icon(m.internal ? Icons.shield_outlined : Icons.table_chart_outlined, color: context.colors.ink),
           title: Text(m.title, textAlign: TextAlign.right),
           subtitle: Text('${m.table}  •  ${m.note}', textAlign: TextAlign.right),
           trailing: const Icon(Icons.chevron_right),
@@ -87,10 +85,10 @@ class _ModuleScreenState extends State<_ModuleScreen> {
   Widget build(BuildContext context) {
     final m = widget.module;
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FB),
-      appBar: AppBar(title: Text(m.title), centerTitle: true, backgroundColor: _navy, foregroundColor: Colors.white),
+      backgroundColor: context.colors.background,
+      appBar: AppBar(title: Text(m.title), centerTitle: true, backgroundColor: context.colors.bar, foregroundColor: Colors.white),
       body: ListView(padding: const EdgeInsets.all(18), children: [
-        Card(color: const Color(0xFFFFF5D7), child: Padding(padding: const EdgeInsets.all(14), child: Text(
+        Card(color: context.colors.notice, child: Padding(padding: const EdgeInsets.all(14), child: Text(
           '${m.table}\n${m.note}\n${m.internal ? 'هذه بيانات داخلية للعرض المصرح فقط؛ لا تُعدّل يدوياً.' : 'حقول أولية للمعاينة فقط؛ لا توجد إضافة أو حفظ أو صلاحيات فعلية قبل Backend.'}', textAlign: TextAlign.right))),
         if (m.fields.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('هذا الجدول داخلي ولا تُعرض حقوله الحساسة.', textAlign: TextAlign.center)),
         if (m.fields.isNotEmpty) Form(key: form, child: Column(children: [
@@ -99,7 +97,7 @@ class _ModuleScreenState extends State<_ModuleScreen> {
             readOnly: m.internal || f == 'branch_id' || f == 'cashbox_id' || f == 'created_at',
             textAlign: TextAlign.right,
             inputFormatters: f.contains('amount') || f.contains('rate') ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))] : null,
-            decoration: InputDecoration(labelText: f, border: const OutlineInputBorder(), filled: true, fillColor: Colors.white,
+            decoration: InputDecoration(labelText: f, border: const OutlineInputBorder(), filled: true, fillColor: context.colors.field,
               hintText: f == 'branch_id' ? (FinExSession.branchName ?? 'يُحدد من جلسة الموظف بعد الربط') :
                 f == 'cashbox_id' ? (FinExSession.cashboxName ?? 'يُحدد من الصندوق النشط بعد الربط') : null),
           )),
@@ -107,7 +105,7 @@ class _ModuleScreenState extends State<_ModuleScreen> {
         const SizedBox(height: 18),
         if (!m.internal) ElevatedButton.icon(
           onPressed: () => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('معاينة فقط: لا يمكن حفظ البيانات قبل ربط Backend والتحقق من الصلاحيات.'))),
-          style: ElevatedButton.styleFrom(backgroundColor: _gold, foregroundColor: _navy, minimumSize: const Size.fromHeight(50)),
+          style: ElevatedButton.styleFrom(backgroundColor: AppColors.gold, foregroundColor: AppColors.onGold, minimumSize: const Size.fromHeight(50)),
           icon: const Icon(Icons.info_outline), label: const Text('معاينة — بدون حفظ'),
         ),
       ]),

@@ -1,9 +1,9 @@
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.db_actor import act_as
 from app.models.auth_audit_event import AuthAuditEvent
 from app.models.branch import Branch
-from app.models.cashbox import Cashbox
 from app.models.transaction import Transaction
 from app.models.transfer_detail import TransferDetail
 from app.models.user import User
@@ -63,6 +63,7 @@ def create_branch(
         **values,
         created_by_user_id=actor.user_id,
     )
+    act_as(db, actor.user_id)
     db.add(branch)
     try:
         db.flush()
@@ -98,6 +99,7 @@ def update_branch(
     if not changed:
         return serialize_branch(db, branch)
 
+    act_as(db, actor.user_id)
     try:
         for key, value in changed.items():
             setattr(branch, key, value)
@@ -144,15 +146,7 @@ def branch_has_open_operations(db: Session, branch_id: int) -> bool:
     if pending_transaction is not None:
         return True
 
-    unsettled_cashbox = db.scalar(
-        select(Cashbox.cashbox_id)
-        .where(
-            Cashbox.branch_id == branch_id,
-            Cashbox.balance != 0,
-        )
-        .limit(1)
-    )
-    return unsettled_cashbox is not None
+    return bool(db.scalar(select(func.finex_api_branch_has_cash(branch_id))))
 
 
 def update_branch_status(
@@ -166,6 +160,8 @@ def update_branch_status(
     if branch.is_active == is_active:
         return serialize_branch(db, branch)
 
+    # The database tells nobody else whether a branch still has cash.
+    act_as(db, actor.user_id)
     if not is_active and branch_has_open_operations(db, branch.branch_id):
         raise ValueError(
             "Cannot deactivate a branch with pending transactions, "
@@ -184,7 +180,7 @@ def update_branch_status(
         )
         db.commit()
         db.refresh(branch)
-        return _branch_values(db, branch)
+        return serialize_branch(db, branch)
     except Exception:
         db.rollback()
         raise

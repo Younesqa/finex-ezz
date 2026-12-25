@@ -14,8 +14,12 @@ from app.models.approval import Approval
 from app.models.auth_audit_event import AuthAuditEvent
 from app.models.password_reset_request import PasswordResetRequest
 from app.models.user_branch_history import UserBranchHistory
+from app.models.employee_transfer_request import EmployeeTransferRequest
 from app.models.user_wage_history import UserWageHistory
 from app.models.user_audit_event import UserAuditEvent
 from app.models.attendance_record import AttendanceRecord
 from app.models.attendance_qr_token import AttendanceQrToken
 from app.models.customer_audit_event import CustomerAuditEvent
+from app.models.attendance_event import AttendanceEvent
+from app.models.attendance_display_device import AttendanceDisplayDevice
+from app.models.notification import Notification

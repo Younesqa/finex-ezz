@@ -161,8 +161,29 @@ void main() {
       ),
       findsOneWidget,
     );
+    expect(find.text(_managerHint), findsOneWidget);
+  });
+
+  testWidgets('the forgot-password dialog tells managers whom to contact, on a '
+      'low screen with the keyboard open', (tester) async {
+    tester.view
+      ..physicalSize = const Size(480, 640)
+      ..devicePixelRatio = 1
+      ..viewInsets = const FakeViewPadding(bottom: 280);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(home: LoginScreen(authService: _FakeAuthService())),
+    );
+    await tester.ensureVisible(find.text('نسيت كلمة المرور؟'));
+    await tester.tap(find.text('نسيت كلمة المرور؟'));
+    await tester.pumpAndSettle();
+    // Before a name is sent, and whoever asks.
+    expect(find.text(_managerHint), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
+
+const _managerHint = 'إذا كنت مدير فرع، فتواصل مع مالك النظام.';
 
 class _FakeAuthService extends AuthService {
   _FakeAuthService({this.user, this.error})

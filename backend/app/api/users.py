@@ -2,11 +2,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from app.api.customers import extract_customer_document
 from app.core.dependencies import get_current_user
 from app.core.permissions import require_manager, require_permission
 from app.db.session import get_db
 from app.models.user import User
+from app.schemas.customer import CustomerDocumentExtractionResponse
 from app.schemas.user import (
+    EmployeeDocumentExtractionRequest,
     HourlyWageUpdate,
     UserAuditEventResponse,
     UserBranchHistoryResponse,
@@ -48,6 +51,21 @@ def _translate_user_error(error: Exception) -> None:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Branch does not exist or is inactive",
         ) from error
+    if isinstance(error, service.ManagerPermissionsFixed):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Manager privileges are granted by role",
+        ) from error
+    if isinstance(error, service.UserTransferNeedsApproval):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="لا يمكن تغيير الفرع مباشرة. أرسل طلب نقل ليوافق عليه مدير الفرع المستقبل.",
+        ) from error
+    if isinstance(error, service.UserWageForbidden):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a manager of the employee's branch can access wages",
+        ) from error
     if isinstance(error, service.UserOperationForbidden):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -75,13 +93,17 @@ def list_users(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("manage_users")),
 ):
-    return service.list_users(
-        db,
-        branch_id=branch_id,
-        search=search,
-        skip=skip,
-        limit=limit,
-    )
+    try:
+        return service.list_users(
+            db,
+            actor=current_user,
+            branch_id=branch_id,
+            search=search,
+            skip=skip,
+            limit=limit,
+        )
+    except service.UserOperationForbidden as error:
+        _translate_user_error(error)
 
 
 @router.get("/{user_id}", response_model=UserResponse)
@@ -91,8 +113,8 @@ def get_user(
     current_user: User = Depends(require_permission("manage_users")),
 ):
     try:
-        return service._response_fields(service.get_user(db, user_id))
-    except service.UserNotFound as error:
+        return service.user_details(db, user_id, actor=current_user)
+    except (service.UserNotFound, service.UserOperationForbidden) as error:
         _translate_user_error(error)
 
 
@@ -106,7 +128,9 @@ def get_user_id_image(
         target = service.get_user(db, user_id)
     except service.UserNotFound as error:
         raise HTTPException(status_code=404, detail="User not found") from error
-    if target.user_id != current_user.user_id and current_user.role != "manager":
+    if target.user_id != current_user.user_id and (
+        current_user.role != "manager" or current_user.branch_id != target.branch_id
+    ):
         raise HTTPException(status_code=403, detail="Access to this image is denied")
     image_path = employee_image_path(target.id_image_key)
     if image_path is None:
@@ -120,6 +144,16 @@ def get_user_id_image(
             "Content-Disposition": "inline",
         },
     )
+
+
+@router.post(
+    "/extract-document",
+    response_model=CustomerDocumentExtractionResponse,
+    dependencies=[Depends(require_permission("manage_users"))],
+)
+def extract_employee_document(payload: EmployeeDocumentExtractionRequest):
+    """Read an employee's ID with the customers' OCR service; nothing is saved."""
+    return extract_customer_document(payload)
 
 
 @router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -158,8 +192,7 @@ def update_user(
             ip_address=_client_ip(request),
         )
     except (service.UserNotFound, service.UserConflict,
-            service.UserBranchUnavailable, service.UserOperationForbidden,
-            InvalidEmployeeImage, ValueError) as error:
+            service.UserOperationForbidden, InvalidEmployeeImage, ValueError) as error:
         _translate_user_error(error)
 
 
@@ -192,12 +225,6 @@ def update_user_permissions(
     current_user: User = Depends(require_manager),
 ):
     try:
-        user = service.get_user(db, user_id, for_update=True)
-        if user.role == "manager":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Manager privileges are granted by role",
-            )
         return service.update_user_permissions(
             db,
             user_id=user_id,
@@ -205,7 +232,8 @@ def update_user_permissions(
             actor=current_user,
             ip_address=_client_ip(request),
         )
-    except service.UserNotFound as error:
+    except (service.UserNotFound, service.UserOperationForbidden,
+            service.ManagerPermissionsFixed) as error:
         _translate_user_error(error)
 
 
@@ -261,10 +289,9 @@ def get_user_branch_history(
     current_user: User = Depends(require_permission("manage_users")),
 ):
     try:
-        service.get_user(db, user_id)
-    except service.UserNotFound as error:
+        return service.list_branch_history(db, user_id, actor=current_user)
+    except (service.UserNotFound, service.UserOperationForbidden) as error:
         _translate_user_error(error)
-    return service.list_branch_history(db, user_id)
 
 
 @router.get(
@@ -274,13 +301,12 @@ def get_user_branch_history(
 def get_user_wage_history(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission("manage_users")),
+    current_user: User = Depends(require_manager),
 ):
     try:
-        service.get_user(db, user_id)
-    except service.UserNotFound as error:
+        return service.list_wage_history(db, user_id, actor=current_user)
+    except (service.UserNotFound, service.UserOperationForbidden) as error:
         _translate_user_error(error)
-    return service.list_wage_history(db, user_id)
 
 
 @router.get(
@@ -293,7 +319,6 @@ def get_user_audit_log(
     current_user: User = Depends(require_permission("manage_users")),
 ):
     try:
-        service.get_user(db, user_id)
-    except service.UserNotFound as error:
+        return service.list_user_audit_events(db, user_id, actor=current_user)
+    except (service.UserNotFound, service.UserOperationForbidden) as error:
         _translate_user_error(error)
-    return service.list_user_audit_events(db, user_id)

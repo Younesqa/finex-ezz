@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
 import 'dashboards/manager_dashboard.dart';
 import 'dashboards/employee_dashboard.dart';
 import 'change_password_screen.dart';
@@ -11,8 +12,10 @@ import 'services/api_config.dart';
 import 'services/auth_service.dart';
 import 'services/session_manager.dart';
 
-void main() {
+Future<void> main() async {
   ApiConfig.validateForProduction();
+  WidgetsFlutterBinding.ensureInitialized();
+  await ThemeChoice.load();
   runApp(const FinExApp());
 }
 
@@ -180,14 +183,19 @@ class _FinExAppState extends State<FinExApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      navigatorKey: _navigatorKey,
-      navigatorObservers: [_routeObserver, ...widget.extraNavigatorObservers],
-      title: 'FinEx',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(useMaterial3: true, fontFamily: 'Roboto'),
-      initialRoute: LoginScreen.routeName,
-      routes: {LoginScreen.routeName: (_) => _bootstrapScreen()},
+    return ValueListenableBuilder(
+      valueListenable: ThemeChoice.mode,
+      builder: (context, themeMode, _) => MaterialApp(
+        navigatorKey: _navigatorKey,
+        navigatorObservers: [_routeObserver, ...widget.extraNavigatorObservers],
+        title: 'FinEx',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light,
+        darkTheme: AppTheme.dark,
+        themeMode: themeMode,
+        initialRoute: LoginScreen.routeName,
+        routes: {LoginScreen.routeName: (_) => _bootstrapScreen()},
+      ),
     );
   }
 

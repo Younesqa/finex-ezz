@@ -70,11 +70,14 @@ class _FlutterSecureTokenStorage implements AuthTokenStorage {
   Future<void> delete(String key) => _storage.delete(key: key);
 }
 
+/// The platform secure storage shared by everything that must survive a restart.
+const AuthTokenStorage platformSecureStorage = _FlutterSecureTokenStorage();
+
 class AuthService {
   AuthService({
     AuthTokenStorage? storage,
     this.refreshTimeout = const Duration(seconds: 15),
-  }) : _storage = storage ?? const _FlutterSecureTokenStorage();
+  }) : _storage = storage ?? platformSecureStorage;
 
   final AuthTokenStorage _storage;
   final Duration refreshTimeout;

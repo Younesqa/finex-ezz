@@ -62,6 +62,9 @@ class ExchangeRateHistory(Base):
         nullable=False,
     )
 
+    old_margin_percent: Mapped[Decimal | None] = mapped_column(Numeric(4, 2))
+    new_margin_percent: Mapped[Decimal | None] = mapped_column(Numeric(4, 2))
+
     changed_by: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("users.user_id"),

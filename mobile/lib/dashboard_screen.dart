@@ -17,6 +17,7 @@ import 'notifications_panel.dart';
 import 'database_modules_screen.dart';
 import 'users_screen.dart';
 import 'reports_screen.dart';
+import 'services/transfer_service.dart' show TransferView;
 import 'transfer_store.dart';
 import 'currency_predictions_screen.dart';
 import 'ai_anomalies_screen.dart';
@@ -376,9 +377,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Row(children: [
                 Expanded(child: _currencyBalanceCard('USD', 'دولار')),
                 const SizedBox(width: 6),
+                Expanded(child: _currencyBalanceCard('ILS', 'شيكل')),
+              ]),
+              const SizedBox(height: 6),
+              Row(children: [
                 Expanded(child: _currencyBalanceCard('JOD', 'دينار')),
                 const SizedBox(width: 6),
-                Expanded(child: _currencyBalanceCard('ILS', 'شيكل')),
+                Expanded(child: _currencyBalanceCard('EUR', 'يورو')),
               ]),
               Align(
                 alignment: Alignment.centerLeft,
@@ -485,8 +490,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ],
             ),
             const SizedBox(height: 20),
-            ValueListenableBuilder<List<TransferRecord>>(
-              valueListenable: transferRecords,
+            ValueListenableBuilder<List<TransferView>>(
+              valueListenable: issuedTransfers,
               builder: (context, records, _) {
                 final now = DateTime.now();
                 final count = records.where((record) =>
@@ -514,7 +519,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               },
             ),
             const SizedBox(height: 8),
-            const Text('العداد تجريبي للحوالات الصادرة المحفوظة في هذه الجلسة فقط.',
+            const Text('الحوالات التي أصدرتها في هذه الجلسة وأكدها الخادم.',
               textAlign: TextAlign.right,
               style: TextStyle(fontSize: 11, color: Colors.black54)),
           ],

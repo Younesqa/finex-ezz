@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str | None = None
     GROQ_VISION_MODEL: str = "llama-3.2-90b-vision-preview"
     GEMINI_API_KEY: str | None = None
+    IDEMPOTENCY_ENCRYPTION_KEY: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",

@@ -1,19 +1,105 @@
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status, Body
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
+from uuid import UUID
 
-from app.core.permissions import require_permission
+from app.core.permissions import require_any_permission, require_permission
 from app.db.session import get_db
 from app.models.user import User
-from app.schemas.transfer import TransferCreate
+from app.schemas.transfer import (
+    TransferCreate,
+    TransferCollectCreate,
+    TransferPayoutCreate,
+    TransferCreateResponse,
+    TransferCurrency,
+    TransferOperationResponse,
+    TransferView,
+)
 from app.services import transfer_service as service
+from app.services.payout_authorization_service import NO_RECEIVING_BRANCH
 
 
 router = APIRouter(
     prefix="/transfers",
     tags=["Transfers"],
 )
+
+
+def resolve_idempotency_key(
+    header_key: UUID | None,
+    body_key: UUID | None,
+) -> UUID:
+    """Take the key from the header or the body; it is mandatory for money movement."""
+    if header_key and body_key and header_key != body_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Idempotency-Key header does not match idempotency_key in the body",
+        )
+    key = header_key or body_key
+    if key is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Idempotency-Key header is required",
+        )
+    return key
+
+
+def idempotency_conflict(exc: Exception) -> HTTPException:
+    """The header tells clients that the key itself was refused, not the operation."""
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=str(exc),
+        headers={"Idempotency-Status": "conflict"},
+    )
+
+
+_NO_RATE = "No accounting valuation rate for currency "
+
+
+def paying_branch_without_rate(exc: SQLAlchemyError) -> HTTPException | None:
+    """A payout refused for want of a rate in the paying branch. The transaction was
+    rolled back, so the transfer stays ready to be paid once the branch has a rate."""
+    original = getattr(exc, "orig", None)
+    if getattr(original, "sqlstate", None) != "P0001":
+        return None
+    message = original.diag.message_primary or ""
+    if not message.startswith(_NO_RATE):
+        return None
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="The paying branch has no official valuation rate for currency "
+        + message.removeprefix(_NO_RATE),
+    )
+
+
+_PAYOUT_REFUSALS = {
+    "authorization_required": (
+        403,
+        "تُصرف الحوالة في فرع الاستلام فقط، أو في فرعك بعد موافقة مدير فرع الاستلام.",
+    ),
+    "authorization_expired": (
+        409,
+        "انتهت صلاحية الموافقة على الصرف في فرعك. يلزم طلب جديد.",
+    ),
+    "authorization_used": (409, "استُخدمت الموافقة على الصرف في فرعك مسبقاً."),
+    "authorization_invalid": (409, "لم تعد الموافقة على الصرف في فرعك صالحة."),
+    "no_receiving_branch": (409, NO_RECEIVING_BRANCH),
+    "beneficiary_snapshot_missing": (
+        409,
+        "بيانات المستفيد المثبتة عند التحصيل غير موجودة، ولا يمكن صرف الحوالة.",
+    ),
+}
+
+
+def payout_branch_refusal(exc: SQLAlchemyError) -> HTTPException | None:
+    """A payout refused by a rule of the transfer; nothing was paid or used up."""
+    original = getattr(exc, "orig", None)
+    if getattr(original, "sqlstate", None) not in ("FX403", "FX409"):
+        return None
+    refusal = _PAYOUT_REFUSALS.get(original.diag.message_primary)
+    return HTTPException(*refusal) if refusal else None
 
 
 def handle_database_error(exc: SQLAlchemyError):
@@ -32,117 +118,215 @@ def handle_database_error(exc: SQLAlchemyError):
             detail="This operation conflicts with an existing record",
         ) from exc
 
+    # Missing, inactive or of another branch: the answer does not say which.
+    if (
+        sqlstate == "FX409"
+        and original.diag.message_primary == "customer_not_found"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="الزبون غير موجود في فرعك أو معطّل.",
+        ) from exc
+
+    # P0001 is a business rule raised by the transfer functions, e.g. low balance.
+    detail = "The transfer operation could not be completed"
+    if sqlstate == "P0001":
+        detail = original.diag.message_primary
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
-        detail="The transfer operation could not be completed",
+        detail=detail,
     ) from exc
 
 
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
+    response_model=TransferCreateResponse,
 )
 def create_transfer(
     payload: TransferCreate,
+    idempotency_key: UUID | None = Header(None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("issue_transfers")),
 ):
+    key = resolve_idempotency_key(idempotency_key, payload.idempotency_key)
+
     try:
-        return service.create_transfer(
+        result = service.create_transfer(
             db=db,
             data=payload,
             current_user_id=current_user.user_id,
             current_branch_id=current_user.branch_id,
             receiving_branch_id=payload.receiving_branch_id,
+            idempotency_key=key,
+        )
+        # A replay returns the original result and status; only the flag differs.
+        return TransferCreateResponse(
+            **result,
+            transfer=service.get_transfer_view(
+                db, result["transaction_id"], current_user.user_id
+            ),
         )
     except service.BranchUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
+    except (service.IdempotencyConflict, service.TransferAlreadyProcessed) as exc:
+        raise idempotency_conflict(exc) from exc
     except SQLAlchemyError as exc:
         handle_database_error(exc)
 
 
-@router.get("/reference/{reference}")
-def get_transfer_by_reference(
-    reference: str,
+@router.get("", response_model=list[TransferView])
+def list_transfers(
+    search: str | None = Query(default=None, max_length=100),
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(
+        require_any_permission("issue_transfers", "payout_transfers")
+    ),
+):
+    return service.list_branch_transfers(
+        db,
+        current_user.branch_id,
+        current_user.user_id,
+        search=search,
+        created_from=created_from,
+        created_to=created_to,
+        limit=limit,
+    )
+
+
+@router.get("/currencies", response_model=list[TransferCurrency])
+def list_transfer_currencies(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("issue_transfers")),
 ):
-    result = service.find_transfer_by_reference(db, reference)
+    return service.list_transfer_currencies(db, current_user.user_id)
 
-    if result is None:
+
+@router.get("/reference/{reference}", response_model=TransferView)
+def get_transfer_by_reference(
+    reference: str,
+    db: Session = Depends(get_db),
+    # The QR code expires after minutes, so payout staff also need the number.
+    current_user: User = Depends(
+        require_any_permission("issue_transfers", "payout_transfers")
+    ),
+):
+    try:
+        transaction_id = service.find_transfer_by_reference(
+            db, reference, current_user.user_id
+        )
+    except SQLAlchemyError as exc:
+        handle_database_error(exc)
+
+    if transaction_id is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Transfer not found",
         )
 
-    return result
+    return service.get_transfer_view(db, transaction_id, current_user.user_id)
 
 
-@router.post("/qr/lookup")
+@router.post("/qr/lookup", response_model=TransferView)
 def get_transfer_by_qr(
     qr_token: str = Body(embed=True),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("payout_transfers")),
 ):
-    result = service.find_transfer_by_qr(db, qr_token)
+    try:
+        transaction_id = service.find_transfer_by_qr(
+            db, qr_token, current_user.user_id
+        )
+    except SQLAlchemyError as exc:
+        handle_database_error(exc)
 
-    if result is None:
+    if transaction_id is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Transfer not found or QR code expired",
         )
 
-    return result
+    return service.get_transfer_view(db, transaction_id, current_user.user_id)
 
 
-@router.post("/{transaction_id}/collect")
+@router.post(
+    "/{transaction_id}/collect",
+    response_model=TransferOperationResponse,
+)
 def collect_transfer(
     transaction_id: int,
-    cashbox_id: int = Body(embed=True, gt=0),
+    payload: TransferCollectCreate,
+    idempotency_key: UUID | None = Header(None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("issue_transfers")),
 ):
+    key = resolve_idempotency_key(idempotency_key, payload.idempotency_key)
+
     try:
         journal_entry_id = service.collect_transfer(
             db=db,
             transaction_id=transaction_id,
-            cashbox_id=cashbox_id,
+            cashbox_id=payload.cashbox_id,
             current_user_id=current_user.user_id,
+            idempotency_key=key,
         )
 
-        return {
-            "message": "Transfer collected successfully",
-            "transaction_id": transaction_id,
-            "journal_entry_id": journal_entry_id,
-        }
+        return TransferOperationResponse(
+            transaction_id=transaction_id,
+            journal_entry_id=journal_entry_id,
+            message="Transfer collected successfully",
+            transfer=service.get_transfer_view(
+                db, transaction_id, current_user.user_id
+            ),
+        )
 
+    except (service.IdempotencyConflict, service.TransferAlreadyProcessed) as exc:
+        raise idempotency_conflict(exc) from exc
     except SQLAlchemyError as exc:
         handle_database_error(exc)
 
 
-@router.post("/{transaction_id}/payout")
+@router.post(
+    "/{transaction_id}/payout",
+    response_model=TransferOperationResponse,
+)
 def payout_transfer(
     transaction_id: int,
-    cashbox_id: int = Body(embed=True, gt=0),
+    payload: TransferPayoutCreate,
+    idempotency_key: UUID | None = Header(None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("payout_transfers")),
 ):
+    key = resolve_idempotency_key(idempotency_key, payload.idempotency_key)
+
     try:
         journal_entry_id = service.payout_transfer(
             db=db,
             transaction_id=transaction_id,
-            cashbox_id=cashbox_id,
+            cashbox_id=payload.cashbox_id,
             current_user_id=current_user.user_id,
+            idempotency_key=key,
         )
 
-        return {
-            "message": "Transfer paid successfully",
-            "transaction_id": transaction_id,
-            "journal_entry_id": journal_entry_id,
-        }
+        return TransferOperationResponse(
+            transaction_id=transaction_id,
+            journal_entry_id=journal_entry_id,
+            message="Transfer paid successfully",
+            transfer=service.get_transfer_view(
+                db, transaction_id, current_user.user_id
+            ),
+        )
 
+    except (service.IdempotencyConflict, service.TransferAlreadyProcessed) as exc:
+        raise idempotency_conflict(exc) from exc
     except SQLAlchemyError as exc:
+        refusal = paying_branch_without_rate(exc) or payout_branch_refusal(exc)
+        if refusal is not None:
+            raise refusal from exc
         handle_database_error(exc)

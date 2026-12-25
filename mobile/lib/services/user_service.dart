@@ -4,20 +4,20 @@ import 'package:flutter/foundation.dart';
 
 import 'api_client.dart';
 import 'api_config.dart';
+import 'api_errors.dart';
+import 'customer_service.dart' show CustomerDocumentExtraction;
 
+/// Permissions that a manager grants. Those over customers and currency exchange
+/// are not among them: the server gives them to every employee.
 const userPermissionLabels = <String, String>{
   'can_manage_branches': 'إدارة الفروع',
   'can_manage_users': 'إدارة المستخدمين والموظفين',
   'can_manage_system_settings': 'إدارة إعدادات النظام',
   'can_manage_exchange_rates': 'إدارة أسعار الصرف',
-  'can_trade_currency': 'شراء وبيع العملات',
   'can_issue_transfers': 'إصدار الحوالات',
   'can_payout_transfers': 'صرف الحوالات',
   'can_view_financial_reports': 'عرض التقارير المالية',
   'can_manage_cashboxes': 'إدارة الصناديق',
-  'can_view_customer_documents': 'عرض بيانات الزبائن ووثائقهم',
-  'can_view_customers': 'عرض قائمة الزبائن',
-  'can_manage_customers': 'إضافة وتعديل الزبائن',
 };
 
 class EmployeeRecord {
@@ -129,7 +129,9 @@ class EmployeeDraft {
   final String phone;
   final String address;
   final int branchId;
-  final String role;
+
+  /// Null in an edit that leaves the role as it is.
+  final String? role;
   final bool active;
   final String username;
   final String? initialPassword;
@@ -144,7 +146,7 @@ class EmployeeDraft {
     'phone': phone,
     'address': address,
     'branch_id': branchId,
-    'role': role,
+    if (role != null) 'role': role,
     'username': username,
     if (idImage != null) 'id_image_base64': base64Encode(idImage!),
     if (includeCreationFields) ...{
@@ -179,7 +181,7 @@ class UserService {
     final response = await _apiClient.get(uri);
     final decoded = _decode(response.body);
     if (response.statusCode != 200) {
-      throw Exception(_errorMessage(decoded, 'تعذر تحميل المستخدمين.'));
+      throw ApiFailure(decoded, 'تعذر تحميل المستخدمين.');
     }
     if (decoded is! List) {
       throw const FormatException('قائمة المستخدمين من الخادم غير صالحة.');
@@ -190,6 +192,24 @@ class UserService {
       }
       return EmployeeRecord.fromJson(item);
     }).toList();
+  }
+
+  /// Reads the employee's ID with the OCR service customers use. Saves nothing.
+  Future<CustomerDocumentExtraction> extractDocument(Uint8List image) async {
+    final response = await _apiClient.post(
+      Uri.parse('${ApiConfig.usersEndpoint}/extract-document'),
+      body: jsonEncode({'document_image_base64': base64Encode(image)}),
+      headers: const {'Content-Type': 'application/json'},
+      requestTimeout: const Duration(seconds: 130),
+    );
+    final decoded = _decode(response.body);
+    if (response.statusCode != 200) {
+      throw ApiFailure(decoded, 'تعذر استخراج بيانات الوثيقة.');
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('استجابة استخراج الوثيقة غير صالحة.');
+    }
+    return CustomerDocumentExtraction.fromJson(decoded);
   }
 
   Future<EmployeeRecord> createUser(EmployeeDraft draft) async {
@@ -225,6 +245,7 @@ class UserService {
     return _employeeResponse(response.body, response.statusCode, 200);
   }
 
+  /// [permissions] holds only what changes; the server keeps the others.
   Future<EmployeeRecord> updatePermissions(
     int userId,
     Map<String, bool> permissions,
@@ -255,7 +276,7 @@ class UserService {
     );
     final decoded = _decode(response.body);
     if (response.statusCode != 200) {
-      throw Exception(_errorMessage(decoded, 'تعذر إعادة تعيين كلمة المرور.'));
+      throw ApiFailure(decoded, 'تعذر إعادة تعيين كلمة المرور.');
     }
     if (decoded is! Map<String, dynamic> ||
         decoded['temporary_password'] is! String ||
@@ -272,7 +293,7 @@ class UserService {
     );
     if (response.statusCode != 200) {
       final decoded = _decode(response.body);
-      throw Exception(_errorMessage(decoded, 'تعذر تحميل صورة الهوية.'));
+      throw ApiFailure(decoded, 'تعذر تحميل صورة الهوية.');
     }
     return response.bodyBytes;
   }
@@ -292,7 +313,7 @@ class UserService {
     );
     final decoded = _decode(response.body);
     if (response.statusCode != 200) {
-      throw Exception(_errorMessage(decoded, 'تعذر تحميل سجل الموظف.'));
+      throw ApiFailure(decoded, 'تعذر تحميل سجل الموظف.');
     }
     if (decoded is! List) {
       throw const FormatException('سجل الموظف من الخادم غير صالح.');
@@ -312,7 +333,7 @@ class UserService {
   ) {
     final decoded = _decode(body);
     if (statusCode != expectedStatus) {
-      throw Exception(_errorMessage(decoded, 'تعذر حفظ بيانات الموظف.'));
+      throw ApiFailure(decoded, 'تعذر حفظ بيانات الموظف.');
     }
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('استجابة الموظف من الخادم غير صالحة.');
@@ -326,21 +347,6 @@ class UserService {
     } on FormatException {
       throw const FormatException('استجابة الخادم غير صالحة.');
     }
-  }
-
-  String _errorMessage(dynamic decoded, String fallback) {
-    final detail = decoded is Map ? decoded['detail'] : null;
-    if (detail is String) return detail;
-    if (detail is List) {
-      final messages = detail
-          .whereType<Map>()
-          .map((item) => item['msg'])
-          .whereType<String>()
-          .toSet()
-          .toList();
-      if (messages.isNotEmpty) return messages.join('\n');
-    }
-    return fallback;
   }
 }
 
@@ -373,5 +379,12 @@ class UserDirectory {
       skip += page.length;
     }
     records.value = users;
+  }
+
+  /// Shows what the server answered to a change, even if a refresh then fails.
+  static void replace(EmployeeRecord record) {
+    records.value = [
+      for (final item in records.value) item.id == record.id ? record : item,
+    ];
   }
 }

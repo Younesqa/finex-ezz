@@ -33,5 +33,29 @@ class ApiConfig {
   static const String customersEndpoint = '$baseUrl/api/customers';
   static const String attendanceEndpoint = '$baseUrl/api/attendance';
 
+  static const String employeeTransfersEndpoint =
+      '$baseUrl/api/employee-transfers';
+  static const String notificationsEndpoint = '$baseUrl/api/notifications';
+  static const String transfersEndpoint = '$baseUrl/transfers';
+  static const String payoutAuthorizationsEndpoint =
+      '$baseUrl/api/payout-authorizations';
   static const String cashboxBalancesEndpoint = '$baseUrl/cashboxes/balances';
+  static const String employeeCashboxesEndpoint =
+      '$baseUrl/cashboxes/employees';
+  static const String cashboxStatementEndpoint = '$baseUrl/cashboxes/statement';
+  static const String balanceSheetEndpoint =
+      '$baseUrl/api/reports/balance-sheet';
+  static const String incomeStatementEndpoint =
+      '$baseUrl/api/reports/income-statement';
+  static const String expensesEndpoint = '$baseUrl/api/expenses';
+  static const String customerVouchersEndpoint =
+      '$baseUrl/api/customer-vouchers';
+  static const String customerAccountsEndpoint =
+      '$baseUrl/api/customer-accounts';
+  static const String openingBalancesEndpoint =
+      '$baseUrl/api/opening-balances';
+  static const String vouchersEndpoint = '$baseUrl/api/vouchers';
+  static const String exchangesEndpoint = '$baseUrl/exchanges';
+  static const String exchangeRatesEndpoint = '$baseUrl/exchange-rates';
+  static const String valuationRatesEndpoint = '$baseUrl/valuation-rates';
 }

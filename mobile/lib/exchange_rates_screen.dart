@@ -1,21 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_theme.dart';
 import 'exchange_rates_store.dart';
 import 'currency_predictions_screen.dart';
+import 'services/exchange_service.dart';
 import 'session_context.dart';
 
-const _navy = Color(0xFF001329);
-
 class ExchangeRatesScreen extends StatefulWidget {
-  const ExchangeRatesScreen({super.key});
+  const ExchangeRatesScreen({super.key, this.service});
+
+  final ExchangeService? service;
+
   @override
   State<ExchangeRatesScreen> createState() => _ExchangeRatesScreenState();
 }
 
 class _ExchangeRatesScreenState extends State<ExchangeRatesScreen> {
-  Map<String, ExchangeRateEntry> rates = {};
-  List<ExchangeRateEntry> records = [];
+  late final ExchangeService _service = widget.service ?? ExchangeService();
+  ExchangeOptions? options;
+  List<ExchangeRateChange> records = [];
+  String? error;
   bool loading = true;
   int predictionDays = 1;
 
@@ -25,115 +30,64 @@ class _ExchangeRatesScreenState extends State<ExchangeRatesScreen> {
     refresh();
   }
 
+  Map<String, ExchangeRate> get rates => options?.rates ?? const {};
+
   Future<void> refresh() async {
-    final loaded = await ExchangeRatesStore.load();
-    final history = await ExchangeRatesStore.history();
-    if (!mounted) return;
-    setState(() {
-      rates = loaded;
-      records = history;
-      loading = false;
-    });
+    try {
+      final loaded = await _service.options();
+      final history = await _service.rateHistory(loaded);
+      if (!mounted) return;
+      setState(() {
+        options = loaded;
+        records = history;
+        error = null;
+        loading = false;
+      });
+    } on TransferException catch (problem) {
+      if (!mounted) return;
+      setState(() {
+        error = problem.message;
+        loading = false;
+      });
+    }
   }
 
   Future<void> edit(String pair) async {
-    if (!FinExSession.hasPermission('manage_exchange_rates')) return;
-    final buy = TextEditingController(
-      text: rates[pair]?.buy.toStringAsFixed(4) ?? '',
-    );
-    final sell = TextEditingController(
-      text: rates[pair]?.sell.toStringAsFixed(4) ?? '',
-    );
-    final formKey = GlobalKey<FormState>();
-    final approved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('تعديل أسعار $pair'),
-        content: Form(
-          key: formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'الأسعار محفوظة محلياً للتجربة فقط، ولا تمثل أسعاراً رسمية.',
-                style: TextStyle(fontSize: 12),
-              ),
-              const SizedBox(height: 12),
-              _rateField('سعر الشراء', buy),
-              const SizedBox(height: 10),
-              _rateField('سعر البيع', sell),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('إلغاء'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              if (formKey.currentState!.validate()) Navigator.pop(ctx, true);
-            },
-            child: const Text('حفظ السعر'),
-          ),
-        ],
-      ),
-    );
-    if (approved == true) {
-      try {
-        await ExchangeRatesStore.save(
-          pair,
-          double.parse(buy.text),
-          double.parse(sell.text),
-        );
-        await refresh();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('تم حفظ السعر محلياً في هذا الجهاز')),
-          );
-        }
-      } catch (_) {
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('تعذر حفظ السعر')));
-        }
-      }
+    final current = options;
+    if (current == null ||
+        !FinExSession.hasPermission('manage_exchange_rates')) {
+      return;
     }
-    buy.dispose();
-    sell.dispose();
-  }
-
-  Widget _rateField(String title, TextEditingController controller) =>
-      TextFormField(
-        controller: controller,
-        decoration: InputDecoration(
-          labelText: title,
-          border: const OutlineInputBorder(),
-        ),
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        inputFormatters: [
-          FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-          TextInputFormatter.withFunction(
-            (oldValue, newValue) =>
-                RegExp(r'^\d*(\.\d{0,4})?$').hasMatch(newValue.text)
-                ? newValue
-                : oldValue,
-          ),
-        ],
-        validator: (text) {
-          final value = double.tryParse(text ?? '');
-          return value == null || !value.isFinite || value <= 0
-              ? 'أدخل سعراً صحيحاً أكبر من صفر'
-              : null;
-        },
+    final entered = await showDialog<({String buy, String sell, String margin})>(
+      context: context,
+      builder: (_) => _RateDialog(pair: pair, rate: rates[pair]),
+    );
+    if (entered == null) return;
+    var message = 'تم حفظ السعر';
+    try {
+      await _service.saveRate(
+        options: current,
+        pair: pair,
+        buy: entered.buy,
+        sell: entered.sell,
+        margin: entered.margin,
       );
+    } on TransferException catch (problem) {
+      message = problem.message;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+    await refresh();
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xFFF8F9FB),
+    backgroundColor: context.colors.background,
     appBar: AppBar(
       title: const Text('قائمة أسعار العملات'),
-      backgroundColor: _navy,
+      backgroundColor: context.colors.bar,
       foregroundColor: Colors.white,
     ),
     body: loading
@@ -141,12 +95,24 @@ class _ExchangeRatesScreenState extends State<ExchangeRatesScreen> {
         : ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Text(
-                FinExSession.hasPermission('manage_exchange_rates')
-                    ? 'الأسعار محفوظة محلياً للتجربة فقط. الحفظ الرسمي وتسجيل هوية المعدّل ينتظران ربط Backend.'
-                    : 'عرض تجريبي فقط. لا تملك صلاحية تعديل الأسعار.',
-                style: const TextStyle(color: Colors.deepOrange, fontSize: 12),
-              ),
+              if (error != null)
+                ListTile(
+                  title: Text(
+                    error!,
+                    style: TextStyle(color: context.colors.danger),
+                  ),
+                  trailing: IconButton(
+                    onPressed: refresh,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                )
+              else
+                Text(
+                  FinExSession.hasPermission('manage_exchange_rates')
+                      ? 'الأسعار مشتركة بين جميع الفروع، ويبدأ العمل بها فور حفظها.'
+                      : 'يحدد المدير هذه الأسعار.',
+                  style: TextStyle(color: context.colors.neutral, fontSize: 12),
+                ),
               const SizedBox(height: 14),
               DropdownButtonFormField<int>(
                 initialValue: predictionDays,
@@ -226,14 +192,14 @@ class _ExchangeRatesScreenState extends State<ExchangeRatesScreen> {
                             Expanded(
                               flex: 2,
                               child: Text(
-                                rates[pair]?.buy.toStringAsFixed(4) ?? '—',
+                                rates[pair]?.buy ?? '—',
                                 textAlign: TextAlign.center,
                               ),
                             ),
                             Expanded(
                               flex: 2,
                               child: Text(
-                                rates[pair]?.sell.toStringAsFixed(4) ?? '—',
+                                rates[pair]?.sell ?? '—',
                                 textAlign: TextAlign.center,
                               ),
                             ),
@@ -262,10 +228,10 @@ class _ExchangeRatesScreenState extends State<ExchangeRatesScreen> {
                                         style: TextStyle(
                                           fontSize: 11,
                                           color: p?.direction == 'up'
-                                              ? Colors.green
+                                              ? context.colors.success
                                               : p?.direction == 'down'
-                                              ? Colors.red
-                                              : Colors.blueGrey,
+                                              ? context.colors.danger
+                                              : context.colors.neutral,
                                         ),
                                       );
                                     },
@@ -275,9 +241,9 @@ class _ExchangeRatesScreenState extends State<ExchangeRatesScreen> {
                               'manage_exchange_rates',
                             ))
                               IconButton(
-                                icon: const Icon(
+                                icon: Icon(
                                   Icons.edit_outlined,
-                                  color: _navy,
+                                  color: context.colors.ink,
                                 ),
                                 onPressed: () => edit(pair),
                               ),
@@ -290,7 +256,7 @@ class _ExchangeRatesScreenState extends State<ExchangeRatesScreen> {
               ),
               const SizedBox(height: 22),
               const Text(
-                'سجل تعديل الأسعار على هذا الجهاز',
+                'سجل تعديل الأسعار',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
               ),
               const SizedBox(height: 10),
@@ -299,14 +265,121 @@ class _ExchangeRatesScreenState extends State<ExchangeRatesScreen> {
                 Card(
                   child: ListTile(
                     title: Text(
-                      '${item.pair}  |  شراء ${item.buy.toStringAsFixed(4)}  |  بيع ${item.sell.toStringAsFixed(4)}',
+                      '${item.pair}  |  شراء ${item.buy}  |  بيع ${item.sell}'
+                      '${item.margin == null ? '' : '  |  هامش ${item.margin}%'}',
                     ),
                     subtitle: Text(
-                      '${item.updatedAt.year}-${item.updatedAt.month.toString().padLeft(2, '0')}-${item.updatedAt.day.toString().padLeft(2, '0')}  ${item.updatedAt.hour.toString().padLeft(2, '0')}:${item.updatedAt.minute.toString().padLeft(2, '0')}',
+                      '${item.changedAt.year}-${item.changedAt.month.toString().padLeft(2, '0')}-${item.changedAt.day.toString().padLeft(2, '0')}  ${item.changedAt.hour.toString().padLeft(2, '0')}:${item.changedAt.minute.toString().padLeft(2, '0')}',
                     ),
                   ),
                 ),
             ],
           ),
+  );
+}
+
+class _RateDialog extends StatefulWidget {
+  const _RateDialog({required this.pair, required this.rate});
+
+  final String pair;
+  final ExchangeRate? rate;
+
+  @override
+  State<_RateDialog> createState() => _RateDialogState();
+}
+
+class _RateDialogState extends State<_RateDialog> {
+  final _form = GlobalKey<FormState>();
+  late final _buy = TextEditingController(text: widget.rate?.buy);
+  late final _sell = TextEditingController(text: widget.rate?.sell);
+  late final _margin = TextEditingController(text: widget.rate?.margin ?? '0');
+
+  @override
+  void dispose() {
+    _buy.dispose();
+    _sell.dispose();
+    _margin.dispose();
+    super.dispose();
+  }
+
+  Widget _field(
+    String title,
+    TextEditingController controller, {
+    int decimals = 8,
+    bool allowZero = false,
+    String? Function(double value)? validator,
+  }) => Padding(
+    padding: const EdgeInsets.only(top: 10),
+    child: TextFormField(
+      controller: controller,
+      decoration: InputDecoration(
+        labelText: title,
+        border: const OutlineInputBorder(),
+      ),
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: [
+        TextInputFormatter.withFunction(
+          (before, after) =>
+              RegExp('^\\d{0,9}(\\.\\d{0,$decimals})?\$').hasMatch(after.text)
+              ? after
+              : before,
+        ),
+      ],
+      validator: (text) {
+        final value = double.tryParse(text ?? '');
+        if (value == null || (value == 0 && !allowZero)) {
+          return 'أدخل رقماً صحيحاً${allowZero ? '' : ' أكبر من صفر'}';
+        }
+        return validator?.call(value);
+      },
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('تعديل أسعار ${widget.pair}'),
+    content: Form(
+      key: _form,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _field('سعر الشراء', _buy),
+            _field(
+              'سعر البيع',
+              _sell,
+              validator: (value) => value < (double.tryParse(_buy.text) ?? 0)
+                  ? 'سعر البيع أقل من سعر الشراء'
+                  : null,
+            ),
+            _field(
+              'هامش الموظف % (من 0 إلى 5)',
+              _margin,
+              decimals: 2,
+              allowZero: true,
+              validator: (value) => value > 5 ? 'أقصى هامش مسموح 5%' : null,
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('إلغاء'),
+      ),
+      ElevatedButton(
+        onPressed: () {
+          if (_form.currentState!.validate()) {
+            Navigator.pop(context, (
+              buy: _buy.text,
+              sell: _sell.text,
+              margin: _margin.text,
+            ));
+          }
+        },
+        child: const Text('حفظ السعر'),
+      ),
+    ],
   );
 }

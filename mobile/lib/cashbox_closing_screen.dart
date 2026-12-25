@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-const _navy = Color(0xFF001329);
-const _gold = Color(0xFFFFB900);
+import 'app_theme.dart';
 
 /// Preview only. Actual expected balances and shift closure must come from Backend.
 class CashboxClosingScreen extends StatefulWidget {
@@ -43,21 +42,21 @@ class _CashboxClosingScreenState extends State<CashboxClosingScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xFFF8F9FB),
+    backgroundColor: context.colors.background,
     appBar: AppBar(
       title: const Text('إغلاق الصندوق / نهاية الوردية'),
-      backgroundColor: _navy,
+      backgroundColor: context.colors.bar,
       foregroundColor: Colors.white,
     ),
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        const Card(child: Padding(
+        Card(child: Padding(
           padding: EdgeInsets.all(14),
           child: Text(
             'واجهة تجريبية للمطابقة فقط. الأرصدة المعروضة أمثلة وليست أرصدة صندوقك الحقيقية. لا يمكن إغلاق وردية مالية حتى ربط النظام بالـ Backend وقاعدة البيانات.',
             textDirection: TextDirection.rtl,
-            style: TextStyle(color: Colors.deepOrange, fontWeight: FontWeight.w600),
+            style: TextStyle(color: context.colors.warning, fontWeight: FontWeight.w600),
           ),
         )),
         const SizedBox(height: 12),
@@ -66,7 +65,7 @@ class _CashboxClosingScreenState extends State<CashboxClosingScreen> {
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text(currency, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _navy)),
+                Text(currency, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.colors.ink)),
                 const SizedBox(height: 8),
                 Text('رصيد النظام (مثال): ${demoExpected[currency]!.toStringAsFixed(2)} $currency', textDirection: TextDirection.rtl),
                 const SizedBox(height: 12),
@@ -93,7 +92,7 @@ class _CashboxClosingScreenState extends State<CashboxClosingScreen> {
                     : 'زيادة: ${diff.toStringAsFixed(2)} $currency';
                   return Text(message, textDirection: TextDirection.rtl,
                     style: TextStyle(fontWeight: FontWeight.bold,
-                      color: diff == 0 ? Colors.green.shade700 : Colors.red.shade700));
+                      color: diff == 0 ? context.colors.success : context.colors.danger));
                 }),
               ]),
             ),
@@ -110,7 +109,7 @@ class _CashboxClosingScreenState extends State<CashboxClosingScreen> {
           onPressed: null,
           icon: const Icon(Icons.lock_outline),
           label: const Text('تأكيد إغلاق الصندوق (بعد ربط Backend)'),
-          style: ElevatedButton.styleFrom(backgroundColor: _gold, foregroundColor: _navy,
+          style: ElevatedButton.styleFrom(backgroundColor: AppColors.gold, foregroundColor: AppColors.onGold,
             padding: const EdgeInsets.symmetric(vertical: 15)),
         ),
       ],

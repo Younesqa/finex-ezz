@@ -28,6 +28,7 @@ from app.services.auth_service import (
 )
 from app.services.password_reset_service import (
     InvalidCurrentPassword,
+    ResetRequestForbidden,
     ResetRequestNotFound,
     change_forced_password,
     complete_manager_password_reset,
@@ -386,7 +387,7 @@ class AuthSecurityWorkflowTests(unittest.TestCase):
         reset_request = self.db.scalar(select(PasswordResetRequest))
         original_hash = self.employee.password_hash
 
-        with self.assertRaises(ResetRequestNotFound):
+        with self.assertRaises(ResetRequestForbidden):
             complete_manager_password_reset(
                 self.db,
                 request_id=reset_request.request_id,

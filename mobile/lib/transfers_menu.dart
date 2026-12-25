@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
 import 'outgoing_transfer_screen.dart';
 import 'incoming_transfer_screen.dart';
 import 'transfers_archive_screen.dart';
@@ -10,7 +11,7 @@ void showTransfersMenu(BuildContext context) {
   final canPayout = FinExSession.hasPermission('payout_transfers');
   showModalBottomSheet<void>(
     context: context,
-    backgroundColor: Colors.white,
+    backgroundColor: context.colors.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
     ),
@@ -29,7 +30,7 @@ void showTransfersMenu(BuildContext context) {
               enabled: canIssue,
               leading: Icon(
                 Icons.north_east,
-                color: canIssue ? const Color(0xFF00643D) : Colors.black38,
+                color: canIssue ? context.colors.brandGreen : context.colors.faint,
               ),
               title: const Text('حوالة صادرة'),
               onTap: canIssue
@@ -48,7 +49,7 @@ void showTransfersMenu(BuildContext context) {
               enabled: canPayout,
               leading: Icon(
                 Icons.south_west,
-                color: canPayout ? Colors.blue : Colors.black38,
+                color: canPayout ? context.colors.info : context.colors.faint,
               ),
               title: const Text('حوالة واردة'),
               onTap: canPayout
@@ -68,8 +69,8 @@ void showTransfersMenu(BuildContext context) {
               leading: Icon(
                 Icons.archive_outlined,
                 color: canIssue || canPayout
-                    ? const Color(0xFF001329)
-                    : Colors.black38,
+                    ? context.colors.ink
+                    : context.colors.faint,
               ),
               title: const Text('أرشيف الحوالات'),
               onTap: canIssue || canPayout
@@ -85,12 +86,12 @@ void showTransfersMenu(BuildContext context) {
                   : null,
             ),
             if (!canIssue && !canPayout)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 8),
                 child: Text(
                   'لا توجد صلاحيات للحوالات.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.black54),
+                  style: TextStyle(color: context.colors.muted),
                 ),
               ),
           ],

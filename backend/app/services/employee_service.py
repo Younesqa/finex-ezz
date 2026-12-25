@@ -2,21 +2,20 @@ from datetime import datetime, timezone
 from decimal import Decimal
 import secrets
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core.db_actor import act_as
 from app.core.security import hash_password
-from app.core.permissions import user_permissions
-from app.core.tokens import revoke_session
+from app.core.permissions import has_permission, user_permissions
 from app.models.auth_audit_event import AuthAuditEvent
-from app.models.auth_session import AuthSession
 from app.models.branch import Branch
-from app.models.refresh_token import RefreshToken
 from app.models.user import User
 from app.models.user_audit_event import UserAuditEvent
 from app.models.user_branch_history import UserBranchHistory
 from app.models.user_wage_history import UserWageHistory
+from app.repositories.auth_repository import lock_users
 from app.schemas.user import UserCreate
 from app.services.employee_image_service import (
     remove_employee_image,
@@ -41,6 +40,12 @@ PERMISSION_FIELDS = (
 )
 
 
+# What a new employee does not have. A demoted manager loses these.
+MANAGER_PERMISSION_FIELDS = tuple(
+    field for field in PERMISSION_FIELDS if not UserCreate.model_fields[field].default
+)
+
+
 class UserNotFound(Exception):
     pass
 
@@ -54,6 +59,18 @@ class UserBranchUnavailable(Exception):
 
 
 class UserOperationForbidden(Exception):
+    pass
+
+
+class UserWageForbidden(UserOperationForbidden):
+    pass
+
+
+class UserTransferNeedsApproval(UserOperationForbidden):
+    pass
+
+
+class ManagerPermissionsFixed(Exception):
     pass
 
 
@@ -132,32 +149,76 @@ def _require_manager_target(actor: User, target: User) -> None:
         raise UserOperationForbidden
 
 
-def _require_another_active_manager(
-    db: Session,
-    user: User,
-    *,
-    new_role: str | None = None,
-    new_active: bool | None = None,
-) -> None:
-    remains_manager = (
-        user.role == "manager" and new_role == "manager"
-    ) and (user.is_active if new_active is None else new_active)
-    if not user.is_active or user.role != "manager" or remains_manager:
+def _require_same_branch(actor: User, branch_id: int) -> None:
+    """Accounts are read and changed only within their branch, also by managers.
+
+    Both branches come from the database, never from the request."""
+    if actor.branch_id != branch_id:
+        raise UserOperationForbidden
+
+
+def _require_may_open_account(db: Session, actor: User, payload: UserCreate) -> None:
+    """In one's own branch, or the first employees of a branch without a manager.
+
+    Whoever opens an account knows its password. So in another branch it does not get the
+    right to manage the accounts there."""
+    if payload.branch_id == actor.branch_id:
         return
-    other_active_managers = db.scalar(
+    managed = db.scalar(
+        select(User.user_id)
+        .where(
+            User.branch_id == payload.branch_id,
+            User.role == "manager",
+            User.is_active.is_(True),
+        )
+        .limit(1)
+    )
+    if managed is not None or payload.can_manage_users:
+        raise UserOperationForbidden
+
+
+def _can_access_wage(actor: User, target: User) -> bool:
+    """Wages are for the managers of the employee's registered branch. No role is
+    global. Both branches come from the database, never from the request."""
+    return actor.role == "manager" and actor.branch_id == target.branch_id
+
+
+def _require_may_add_manager(actor: User, branch_id: int) -> None:
+    """Managers of a branch are added only by its own managers.
+
+    Otherwise a manager could open, promote or move an account whose password they know
+    into another branch, and act there as its manager.
+    """
+    if actor.role != "manager" or actor.branch_id != branch_id:
+        raise UserOperationForbidden
+
+
+def _require_may_remove_manager(db: Session, actor: User, user: User) -> None:
+    """A manager is demoted, disabled or moved only by another manager of the branch.
+
+    Both are locked. The actor stays, so a branch never loses its only active manager.
+    """
+    if (
+        actor.role != "manager"
+        or actor.branch_id != user.branch_id
+        or actor.user_id == user.user_id
+    ):
+        raise UserOperationForbidden
+    others = db.scalar(
         select(func.count())
         .select_from(User)
         .where(
             User.role == "manager",
             User.is_active.is_(True),
+            User.branch_id == user.branch_id,
             User.user_id != user.user_id,
         )
     )
-    if not other_active_managers:
+    if not others:
         raise UserOperationForbidden
 
 
-def _response_fields(user: User) -> dict:
+def _response_fields(user: User, actor: User) -> dict:
     return {
         "user_id": user.user_id,
         "employee_number": user.user_id,
@@ -172,7 +233,9 @@ def _response_fields(user: User) -> dict:
         "role": user.role,
         "is_active": user.is_active,
         "must_change_password": user.must_change_password,
-        "hourly_wage_ils": user.hourly_wage_ils,
+        "hourly_wage_ils": (
+            user.hourly_wage_ils if _can_access_wage(actor, user) else None
+        ),
         "created_at": user.created_at,
         "created_by_user_id": user.created_by_user_id,
         **user_permissions(user),
@@ -182,14 +245,20 @@ def _response_fields(user: User) -> dict:
 def list_users(
     db: Session,
     *,
+    actor: User,
     branch_id: int | None,
     search: str | None,
     skip: int,
     limit: int,
 ) -> list[dict]:
-    statement = select(User).join(Branch, User.branch_id == Branch.branch_id)
+    """The accounts of the actor's branch. [branch_id] cannot name another one."""
     if branch_id is not None:
-        statement = statement.where(User.branch_id == branch_id)
+        _require_same_branch(actor, branch_id)
+    statement = (
+        select(User)
+        .join(Branch, User.branch_id == Branch.branch_id)
+        .where(User.branch_id == actor.branch_id)
+    )
     if search:
         pattern = f"%{search.strip()}%"
         statement = statement.where(
@@ -205,17 +274,75 @@ def list_users(
     users = db.execute(
         statement.order_by(User.user_id).offset(skip).limit(limit)
     ).scalars().all()
-    return [_response_fields(user) for user in users]
+    return [_response_fields(user, actor) for user in users]
 
 
-def get_user(db: Session, user_id: int, *, for_update: bool = False) -> User:
-    statement = select(User).where(User.user_id == user_id)
-    if for_update:
-        statement = statement.with_for_update()
-    user = db.execute(statement).scalar_one_or_none()
+def user_details(db: Session, user_id: int, *, actor: User) -> dict:
+    return _response_fields(get_visible_user(db, user_id, actor=actor), actor)
+
+
+def get_visible_user(db: Session, user_id: int, *, actor: User) -> User:
+    user = get_user(db, user_id)
+    _require_same_branch(actor, user.branch_id)
+    return user
+
+
+def get_user(db: Session, user_id: int) -> User:
+    user = db.execute(select(User).where(User.user_id == user_id)).scalar_one_or_none()
     if user is None:
         raise UserNotFound
     return user
+
+
+def _lock_for_change(
+    db: Session,
+    user_id: int,
+    actor: User,
+    *,
+    may_remove_manager: bool = False,
+) -> tuple[User, User]:
+    """The user to change and the actor, both locked and as they are now.
+
+    Refuses users of another branch, for every change of an account.
+
+    Every change locks all its users here, in the order of their ids, before anything
+    else. So managers who change each other take turns, and the second one is refused if
+    the first one removed their access. A change that may take a manager from a branch
+    locks all active managers.
+
+    FOR NO KEY UPDATE, because attendance, transfers and token refreshes hold other locks
+    when their foreign keys lock the user FOR KEY SHARE, which FOR UPDATE would refuse.
+    """
+    act_as(db, actor.user_id)
+    wanted = User.user_id.in_({user_id, actor.user_id})
+    if may_remove_manager:
+        wanted = or_(wanted, and_(User.role == "manager", User.is_active.is_(True)))
+    users = {
+        user.user_id: user
+        for user in db.scalars(
+            select(User)
+            .where(wanted)
+            .order_by(User.user_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+    }
+    user, actor = users.get(user_id), users.get(actor.user_id)
+    _require_user_admin(actor)
+    if user is None:
+        raise UserNotFound
+    _require_same_branch(actor, user.branch_id)
+    return user, actor
+
+
+def _require_user_admin(actor: User | None) -> None:
+    if (
+        actor is None
+        or not actor.is_active
+        or actor.must_change_password
+        or not has_permission(actor, "manage_users")
+    ):
+        raise UserOperationForbidden
 
 
 def create_user(
@@ -225,9 +352,26 @@ def create_user(
     actor: User,
     ip_address: str | None,
 ) -> dict:
-    if payload.role == "manager" and actor.role != "manager":
+    act_as(db, actor.user_id)
+    actor = lock_users(db, actor.user_id).get(actor.user_id)
+    _require_user_admin(actor)
+    if payload.role == "manager":
+        _require_may_add_manager(actor, payload.branch_id)
+    elif actor.role != "manager" and any(
+        getattr(payload, field)
+        and not getattr(actor, field)
+        and not UserCreate.model_fields[field].default
+        for field in PERMISSION_FIELDS
+    ):
+        # Only managers grant permissions that they do not hold as employees.
         raise UserOperationForbidden
     _require_active_branch(db, payload.branch_id)
+    _require_may_open_account(db, actor, payload)
+    # Others may open the account, e.g. the first one of a new branch, without a wage.
+    if payload.hourly_wage_ils != 0 and (
+        actor.role != "manager" or actor.branch_id != payload.branch_id
+    ):
+        raise UserWageForbidden
     if _find_existing_user(
         db,
         username=payload.username,
@@ -311,7 +455,7 @@ def create_user(
         )
         db.commit()
         db.refresh(user)
-        return _response_fields(user)
+        return _response_fields(user, actor)
     except IntegrityError as error:
         db.rollback()
         remove_employee_image(image_key)
@@ -330,8 +474,13 @@ def update_user(
     actor: User,
     ip_address: str | None,
 ) -> dict:
-    user = get_user(db, user_id, for_update=True)
+    user, actor = _lock_for_change(
+        db, user_id, actor, may_remove_manager="role" in changes
+    )
     _require_manager_target(actor, user)
+    # The app sends the branch with every edit. A new one needs a transfer request.
+    if changes.pop("branch_id", user.branch_id) != user.branch_id:
+        raise UserTransferNeedsApproval
     has_image = "id_image_base64" in changes
     image_encoded = changes.pop("id_image_base64", None)
     if has_image and not image_encoded:
@@ -346,11 +495,12 @@ def update_user(
     ):
         raise UserConflict
 
-    new_branch_id = changes.get("branch_id", user.branch_id)
-    if new_branch_id != user.branch_id:
-        _require_active_branch(db, new_branch_id)
-    if "role" in changes:
-        _require_another_active_manager(db, user, new_role=changes["role"])
+    new_role = changes.get("role", user.role)
+    demoted = user.role == "manager" and new_role != "manager"
+    if demoted:
+        _require_may_remove_manager(db, actor, user)
+    elif new_role != user.role:
+        _require_may_add_manager(actor, user.branch_id)
 
     old_values = {
         "full_name_ar": user.full_name,
@@ -358,7 +508,6 @@ def update_user(
         "identity_number": user.identity_number,
         "phone": user.phone,
         "address": user.address,
-        "branch_id": user.branch_id,
         "role": user.role,
         "username": user.username,
     }
@@ -371,9 +520,9 @@ def update_user(
         "phone": "phone",
         "address": "address",
         "username": "username",
-        "branch_id": "branch_id",
         "role": "role",
     }
+    new_username = changes.get("username", user.username)
     for field, value in changes.items():
         setattr(user, field_mapping[field], value)
     if new_image_key is not None:
@@ -389,17 +538,14 @@ def update_user(
     }
     if new_image_key is not None:
         changed["id_image"] = {"replaced": True}
+    if demoted:
+        changed["permissions"] = {
+            "old": [f for f in MANAGER_PERMISSION_FIELDS if getattr(user, f)],
+            "new": [],
+        }
+        for field in MANAGER_PERMISSION_FIELDS:
+            setattr(user, field, False)
     try:
-        if user.branch_id != old_values["branch_id"]:
-            db.add(
-                UserBranchHistory(
-                    user_id=user.user_id,
-                    old_branch_id=old_values["branch_id"],
-                    new_branch_id=user.branch_id,
-                    effective_at=datetime.now(timezone.utc),
-                    changed_by_user_id=actor.user_id,
-                )
-            )
         if changed:
             _audit(
                 db,
@@ -409,6 +555,13 @@ def update_user(
                 changes=changed,
                 ip_address=ip_address,
             )
+        # The username is a possible key: changing it locks the user like FOR UPDATE.
+        # It goes last, when this transaction needs no other lock any more.
+        user.username = old_values["username"]
+        db.flush()
+        if demoted:     # PostgreSQL has done this with the new role; see c6f2a8d4e137
+            revoke_user_sessions(db, user.user_id)
+        user.username = new_username
         db.commit()
         db.refresh(user)
     except IntegrityError as error:
@@ -421,7 +574,7 @@ def update_user(
         raise
     if new_image_key is not None:
         remove_employee_image(old_image_key)
-    return _response_fields(user)
+    return _response_fields(user, actor)
 
 
 def set_user_status(
@@ -432,32 +585,21 @@ def set_user_status(
     actor: User,
     ip_address: str | None,
 ) -> dict:
-    user = get_user(db, user_id, for_update=True)
+    user, actor = _lock_for_change(
+        db, user_id, actor, may_remove_manager=not is_active
+    )
     _require_manager_target(actor, user)
     if user.user_id == actor.user_id and not is_active:
         raise UserOperationForbidden
-    _require_another_active_manager(db, user, new_active=is_active)
+    if user.role == "manager" and is_active != user.is_active:
+        if is_active:
+            _require_may_add_manager(actor, user.branch_id)
+        else:
+            _require_may_remove_manager(db, actor, user)
     previous_status = user.is_active
     user.is_active = is_active
     if previous_status and not is_active:
-        now = datetime.now(timezone.utc)
-        sessions = db.execute(
-            select(AuthSession)
-            .where(AuthSession.user_id == user.user_id)
-            .order_by(AuthSession.session_id)
-            .with_for_update()
-        ).scalars().all()
-        for session in sessions:
-            if session.revoked_at is None:
-                revoke_session(db, session, now)
-        db.execute(
-            update(RefreshToken)
-            .where(
-                RefreshToken.user_id == user.user_id,
-                RefreshToken.revoked_at.is_(None),
-            )
-            .values(revoked_at=now)
-        )
+        revoke_user_sessions(db, user.user_id)
     try:
         if previous_status != is_active:
             _audit(
@@ -473,7 +615,7 @@ def set_user_status(
     except SQLAlchemyError:
         db.rollback()
         raise
-    return _response_fields(user)
+    return _response_fields(user, actor)
 
 
 def update_user_permissions(
@@ -484,7 +626,11 @@ def update_user_permissions(
     actor: User,
     ip_address: str | None,
 ) -> dict:
-    user = get_user(db, user_id, for_update=True)
+    user, actor = _lock_for_change(db, user_id, actor)
+    if actor.role != "manager":
+        raise UserOperationForbidden
+    if user.role == "manager":
+        raise ManagerPermissionsFixed
     changeset = {
         field: {"old": getattr(user, field), "new": value}
         for field, value in changes.items()
@@ -507,7 +653,7 @@ def update_user_permissions(
     except SQLAlchemyError:
         db.rollback()
         raise
-    return _response_fields(user)
+    return _response_fields(user, actor)
 
 
 def update_user_hourly_wage(
@@ -518,13 +664,14 @@ def update_user_hourly_wage(
     actor: User,
     ip_address: str | None,
 ) -> dict:
-    user = get_user(db, user_id, for_update=True)
-    _require_manager_target(actor, user)
+    user, actor = _lock_for_change(db, user_id, actor)
+    if not _can_access_wage(actor, user):
+        raise UserWageForbidden
     if user.user_id == actor.user_id:
         raise UserOperationForbidden
     old_wage = user.hourly_wage_ils
     if old_wage == hourly_wage_ils:
-        return _response_fields(user)
+        return _response_fields(user, actor)
     user.hourly_wage_ils = hourly_wage_ils
     now = datetime.now(timezone.utc)
     db.add(
@@ -556,7 +703,7 @@ def update_user_hourly_wage(
     except SQLAlchemyError:
         db.rollback()
         raise
-    return _response_fields(user)
+    return _response_fields(user, actor)
 
 
 def reset_user_password(
@@ -566,8 +713,10 @@ def reset_user_password(
     actor: User,
     ip_address: str | None,
 ) -> str:
-    user = get_user(db, user_id, for_update=True)
-    _require_manager_target(actor, user)
+    user, actor = _lock_for_change(db, user_id, actor)
+    # Whoever resets a password can sign in with it, so it stays in the branch.
+    if actor.role != "manager" or actor.branch_id != user.branch_id:
+        raise UserOperationForbidden
     if user.user_id == actor.user_id:
         raise UserOperationForbidden
     previous_must_change = user.must_change_password
@@ -596,7 +745,10 @@ def reset_user_password(
     return temporary_password
 
 
-def list_branch_history(db: Session, user_id: int) -> list[UserBranchHistory]:
+def list_branch_history(
+    db: Session, user_id: int, *, actor: User
+) -> list[UserBranchHistory]:
+    get_visible_user(db, user_id, actor=actor)
     return list(
         db.execute(
             select(UserBranchHistory)
@@ -606,7 +758,11 @@ def list_branch_history(db: Session, user_id: int) -> list[UserBranchHistory]:
     )
 
 
-def list_wage_history(db: Session, user_id: int) -> list[UserWageHistory]:
+def list_wage_history(
+    db: Session, user_id: int, *, actor: User
+) -> list[UserWageHistory]:
+    if not _can_access_wage(actor, get_user(db, user_id)):
+        raise UserWageForbidden
     return list(
         db.execute(
             select(UserWageHistory)
@@ -619,11 +775,24 @@ def list_wage_history(db: Session, user_id: int) -> list[UserWageHistory]:
 def list_user_audit_events(
     db: Session,
     user_id: int,
+    *,
+    actor: User,
 ) -> list[UserAuditEvent]:
+    """Only for the employee's branch. Attendance events also follow their own."""
+    user = get_visible_user(db, user_id, actor=actor)
+    conditions = [UserAuditEvent.target_user_id == user_id]
+    if not _can_access_wage(actor, user):
+        conditions.append(UserAuditEvent.event_type != "user_hourly_wage_changed")
+    not_attendance = UserAuditEvent.event_type.not_like("attendance%")
+    conditions.append(
+        or_(not_attendance, UserAuditEvent.branch_id == actor.branch_id)
+        if actor.role == "manager"
+        else not_attendance
+    )
     return list(
         db.execute(
             select(UserAuditEvent)
-            .where(UserAuditEvent.target_user_id == user_id)
+            .where(*conditions)
             .order_by(UserAuditEvent.created_at.desc(), UserAuditEvent.event_id.desc())
             .limit(100)
         ).scalars()

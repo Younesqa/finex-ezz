@@ -9,49 +9,56 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+import 'app_theme.dart';
+import 'document_extraction.dart';
+import 'phone_number_field.dart';
 import 'services/customer_service.dart';
-import 'services/api_client.dart';
 import 'session_context.dart';
+import 'services/api_errors.dart';
 
-const customerNavy = Color(0xFF001329);
-const customerGold = Color(0xFFFFB900);
-const customerBg = Color(0xFFF8F9FB);
-
-Widget _customerPage({required String title, required Widget body}) =>
-    Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: customerBg,
-        appBar: AppBar(
-          backgroundColor: customerNavy,
-          foregroundColor: Colors.white,
-          centerTitle: true,
-          title: Text(title),
-        ),
-        body: SafeArea(child: body),
+Widget _customerPage(
+  BuildContext context, {
+  required String title,
+  required Widget body,
+}) => Directionality(
+    textDirection: TextDirection.rtl,
+    child: Scaffold(
+      backgroundColor: context.colors.background,
+      appBar: AppBar(
+        backgroundColor: context.colors.bar,
+        foregroundColor: Colors.white,
+        centerTitle: true,
+        title: Text(title),
       ),
-    );
+      body: SafeArea(child: body),
+    ),
+  );
 
-InputDecoration _decoration(String label, IconData icon) => InputDecoration(
+InputDecoration _decoration(
+  BuildContext context,
+  String label,
+  IconData icon,
+) => InputDecoration(
   labelText: label,
-  prefixIcon: Icon(icon, color: customerNavy),
+  prefixIcon: Icon(icon, color: context.colors.ink),
   filled: true,
-  fillColor: Colors.white,
+  fillColor: context.colors.field,
   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
   focusedBorder: OutlineInputBorder(
     borderRadius: BorderRadius.circular(12),
-    borderSide: const BorderSide(color: customerGold, width: 2),
+    borderSide: const BorderSide(color: AppColors.gold, width: 2),
   ),
 );
 
-ButtonStyle _buttonStyle() => ElevatedButton.styleFrom(
-  backgroundColor: customerNavy,
-  foregroundColor: customerGold,
+ButtonStyle _buttonStyle(BuildContext context) => ElevatedButton.styleFrom(
+  backgroundColor: context.colors.bar,
+  foregroundColor: AppColors.gold,
   padding: const EdgeInsets.symmetric(vertical: 15),
   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
 );
 
 Widget _customerField(
+  BuildContext context,
   TextEditingController controller,
   String label, {
   String? Function(String?)? validator,
@@ -67,12 +74,13 @@ Widget _customerField(
     maxLines: maxLines,
     keyboardType: keyboardType,
     inputFormatters: inputFormatters,
-    decoration: _decoration(label, Icons.edit_outlined),
+    decoration: _decoration(context, label, Icons.edit_outlined),
     validator: validator,
   ),
 );
 
 Widget _customerDropdown(
+  BuildContext context,
   String label,
   String value,
   List<DropdownMenuItem<String>> items,
@@ -83,7 +91,7 @@ Widget _customerDropdown(
   child: DropdownButtonFormField<String>(
     initialValue: value,
     isExpanded: true,
-    decoration: _decoration(label, Icons.arrow_drop_down_circle_outlined),
+    decoration: _decoration(context, label, Icons.arrow_drop_down_circle_outlined),
     items: items,
     onChanged: enabled ? onChanged : null,
   ),
@@ -95,26 +103,22 @@ class CustomersMenuScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final canView = FinExSession.hasPermission('view_customers');
-    final canManage = FinExSession.hasPermission('manage_customers');
-    final canViewDocuments = FinExSession.hasPermission(
-      'view_customer_documents',
-    );
-    final canReport = FinExSession.hasPermission('view_financial_reports');
     return _customerPage(
+      context,
       title: 'الزبائن',
       body: ListView(
         padding: const EdgeInsets.all(18),
         children: [
           const SizedBox(height: 12),
-          const Icon(Icons.people_alt_outlined, size: 68, color: customerGold),
+          Icon(Icons.people_alt_outlined, size: 68, color: context.colors.goldInk),
           const SizedBox(height: 12),
-          const Text(
+          Text(
             'إدارة الزبائن',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 23,
               fontWeight: FontWeight.bold,
-              color: customerNavy,
+              color: context.colors.ink,
             ),
           ),
           const SizedBox(height: 24),
@@ -126,29 +130,20 @@ class CustomersMenuScreen extends StatelessWidget {
               Icons.people_outline,
               const CustomersListScreen(),
             ),
-          if (canManage && canViewDocuments)
-            _menuCard(
-              context,
-              'إضافة زبون جديد',
-              'تسجيل البيانات وصورة الوثيقة',
-              Icons.person_add_alt_1_outlined,
-              const AddCustomerScreen(),
-            ),
-          if (canView && canReport)
+          _menuCard(
+            context,
+            'إضافة زبون جديد',
+            'تسجيل البيانات وصورة الوثيقة',
+            Icons.person_add_alt_1_outlined,
+            const AddCustomerScreen(),
+          ),
+          if (canView)
             _menuCard(
               context,
               'كشف تعاملات الزبون',
               'عرض وتصدير العمليات المرتبطة بالزبون',
               Icons.receipt_long_outlined,
               const CustomerStatementScreen(),
-            ),
-          if (!canView && !canManage)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                'ليس لديك صلاحية للوصول إلى إدارة الزبائن.',
-                textAlign: TextAlign.center,
-              ),
             ),
         ],
       ),
@@ -163,18 +158,18 @@ Widget _menuCard(
   IconData icon,
   Widget screen,
 ) => Card(
-  color: Colors.white,
+  color: context.colors.surface,
   margin: const EdgeInsets.only(bottom: 14),
   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
   child: ListTile(
     contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
     leading: CircleAvatar(
-      backgroundColor: customerNavy,
-      child: Icon(icon, color: customerGold),
+      backgroundColor: context.colors.bar,
+      child: Icon(icon, color: AppColors.gold),
     ),
     title: Text(
       title,
-      style: const TextStyle(fontWeight: FontWeight.bold, color: customerNavy),
+      style: TextStyle(fontWeight: FontWeight.bold, color: context.colors.ink),
     ),
     subtitle: Text(subtitle),
     trailing: const Icon(Icons.chevron_left),
@@ -241,7 +236,7 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
         _error = null;
       });
     } catch (error) {
-      if (mounted) setState(() => _error = _errorMessage(error));
+      if (mounted) setState(() => _error = errorMessage(error));
     } finally {
       if (mounted) {
         setState(() {
@@ -261,7 +256,9 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
   }
 
   Future<void> _openForm([CustomerModel? customer]) async {
-    if (!FinExSession.hasPermission('manage_customers')) return;
+    if (customer != null && !FinExSession.hasPermission('manage_customers')) {
+      return;
+    }
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -277,7 +274,7 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
       await _service.updateCustomerStatus(customer.customerId, isActive);
       await _loadCustomers();
     } catch (error) {
-      if (mounted) _showMessage(_errorMessage(error));
+      if (mounted) _showMessage(errorMessage(error));
     }
   }
 
@@ -288,6 +285,7 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
 
   @override
   Widget build(BuildContext context) => _customerPage(
+    context,
     title: 'قائمة الزبائن',
     body: Column(
       children: [
@@ -301,6 +299,7 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
                 onChanged: _searchChanged,
                 onSubmitted: (_) => _loadCustomers(),
                 decoration: _decoration(
+                  context,
                   'الاسم أو رقم الهوية أو الجوال أو رقم الزبون',
                   Icons.search,
                 ),
@@ -311,7 +310,7 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
                   Expanded(
                     child: DropdownButtonFormField<bool?>(
                       initialValue: _activeFilter,
-                      decoration: _decoration('حالة الحساب', Icons.filter_alt),
+                      decoration: _decoration(context, 'حالة الحساب', Icons.filter_alt),
                       items: const [
                         DropdownMenuItem(value: true, child: Text('نشط')),
                         DropdownMenuItem(value: false, child: Text('معطل')),
@@ -323,21 +322,16 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
                       },
                     ),
                   ),
-                  if (FinExSession.hasPermission('manage_customers') &&
-                      FinExSession.hasPermission(
-                        'view_customer_documents',
-                      )) ...[
-                    const SizedBox(width: 10),
-                    IconButton.filled(
-                      tooltip: 'إضافة زبون',
-                      onPressed: () => _openForm(),
-                      style: IconButton.styleFrom(
-                        backgroundColor: customerNavy,
-                        foregroundColor: customerGold,
-                      ),
-                      icon: const Icon(Icons.person_add_alt_1),
+                  const SizedBox(width: 10),
+                  IconButton.filled(
+                    tooltip: 'إضافة زبون',
+                    onPressed: () => _openForm(),
+                    style: IconButton.styleFrom(
+                      backgroundColor: context.colors.bar,
+                      foregroundColor: AppColors.gold,
                     ),
-                  ],
+                    icon: const Icon(Icons.person_add_alt_1),
+                  ),
                 ],
               ),
             ],
@@ -348,7 +342,7 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
             padding: const EdgeInsets.all(16),
             child: Text(
               _error!,
-              style: const TextStyle(color: Colors.red),
+              style: TextStyle(color: context.colors.danger),
               textAlign: TextAlign.center,
             ),
           ),
@@ -386,9 +380,9 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
                       final customer = _customers[index];
                       return Card(
                         child: ListTile(
-                          leading: const Icon(
+                          leading: Icon(
                             Icons.person_outline,
-                            color: customerNavy,
+                            color: context.colors.ink,
                           ),
                           title: Text(customer.fullNameAr ?? 'بلا اسم'),
                           subtitle: Text(
@@ -535,13 +529,6 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     return null;
   }
 
-  String? _validatePhone(String? value) {
-    final phone = (value ?? '').trim();
-    return RegExp(r'^05[0-9]{8}$').hasMatch(phone)
-        ? null
-        : 'رقم الجوال يجب أن يبدأ بـ 05 ويتكون من 10 أرقام';
-  }
-
   Future<void> _chooseImage() async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
@@ -579,7 +566,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       if (!mounted) return;
       setState(() => _documentImage = file);
     } on Exception catch (error) {
-      if (mounted) _showMessage('تعذر اختيار الصورة: ${_errorMessage(error)}');
+      if (mounted) _showMessage('تعذر اختيار الصورة: ${errorMessage(error)}');
     }
   }
 
@@ -589,27 +576,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       _showMessage('أرفق صورة الوثيقة أولاً.');
       return;
     }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('استخراج بيانات الوثيقة'),
-        content: const Text(
-          'سيتم إرسال صورة الوثيقة إلى Gemini عبر الخادم لاستخراج البيانات. '
-          'راجع البيانات المستخرجة وصححها قبل الحفظ.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('إلغاء'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('متابعة'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
+    if (!await confirmDocumentExtraction(context) || !mounted) return;
     setState(() => _extracting = true);
     try {
       final extracted = await _service.extractDocument(
@@ -638,7 +605,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
         'تم ملء الحقول المتاحة؛ راجع الاسم ورقم الهوية والدولة ومدينة السكن قبل الحفظ.',
       );
     } on Exception catch (error) {
-      if (mounted) _showMessage(_errorMessage(error));
+      if (mounted) _showMessage(errorMessage(error));
     } finally {
       if (mounted) setState(() => _extracting = false);
     }
@@ -648,10 +615,6 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     if (_saving || !_formKey.currentState!.validate()) return;
     if (!_isEditing && _documentImage == null) {
       _showMessage('يجب إرفاق صورة الهوية أو جواز السفر.');
-      return;
-    }
-    if (!_isEditing && !_canViewDocuments) {
-      _showMessage('يلزمك تفويض عرض وثائق الزبائن لإضافة وثيقة.');
       return;
     }
 
@@ -720,7 +683,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       );
       Navigator.pop(context, saved);
     } on Exception catch (error) {
-      if (mounted) _showMessage(_errorMessage(error));
+      if (mounted) _showMessage(errorMessage(error));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -733,6 +696,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
 
   @override
   Widget build(BuildContext context) => _customerPage(
+    context,
     title: _isEditing ? 'تعديل معلومات الزبون' : 'إضافة زبون جديد',
     body: _saving && _isEditing
         ? const Center(child: CircularProgressIndicator())
@@ -744,22 +708,23 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                 if (_isEditing)
                   Text(
                     'رقم الزبون: ${widget.customer!.customerId}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
-                      color: customerNavy,
+                      color: context.colors.ink,
                     ),
                   ),
-                const Text(
+                Text(
                   'معلومات الوثيقة',
                   style: TextStyle(
                     fontSize: 19,
                     fontWeight: FontWeight.bold,
-                    color: customerNavy,
+                    color: context.colors.ink,
                   ),
                 ),
                 const SizedBox(height: 12),
                 _customerDropdown(
+                  context,
                   'نوع الوثيقة',
                   _documentType,
                   const [
@@ -803,45 +768,37 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                       fit: BoxFit.contain,
                     ),
                   ),
-                OutlinedButton.icon(
-                  onPressed: _extracting || !_canViewDocuments
-                      ? null
-                      : _extractDocument,
-                  icon: _extracting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.auto_awesome_outlined),
-                  label: Text(
-                    _extracting
-                        ? 'جارٍ استخراج البيانات...'
-                        : 'استخراج البيانات باستخدام OCR والذكاء الاصطناعي',
-                  ),
+                DocumentExtractionButton(
+                  extracting: _extracting,
+                  onPressed: !_isEditing || _canViewDocuments
+                      ? _extractDocument
+                      : null,
                 ),
                 const SizedBox(height: 20),
-                const Text(
+                Text(
                   'معلومات الزبون',
                   style: TextStyle(
                     fontSize: 19,
                     fontWeight: FontWeight.bold,
-                    color: customerNavy,
+                    color: context.colors.ink,
                   ),
                 ),
                 const SizedBox(height: 12),
                 _customerField(
+                  context,
                   _arabicName,
                   'الاسم الرباعي بالعربي *',
                   validator: _validateArabicName,
                 ),
                 _customerField(
+                  context,
                   _englishName,
                   'الاسم بالإنجليزي (اختياري)',
                   validator: _validateEnglishName,
                 ),
                 if (!_isEditing || _canViewDocuments)
                   _customerField(
+                    context,
                     _documentNumber,
                     _documentType == 'palestinian_id'
                         ? 'رقم الهوية الفلسطينية *'
@@ -868,22 +825,24 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                       'الوثيقة: ${widget.customer!.documentNumber ?? 'محجوبة'}',
                     ),
                   ),
-                _customerField(
-                  _phone,
-                  'رقم الجوال *',
-                  validator: _validatePhone,
-                  keyboardType: TextInputType.phone,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(10),
-                  ],
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: PhoneNumberField(
+                    controller: _phone,
+                    decoration: _decoration(
+                      context,
+                      'رقم الجوال *',
+                      Icons.edit_outlined,
+                    ),
+                  ),
                 ),
-                _customerField(_country, 'الدولة'),
-                _customerField(_city, 'مدينة السكن الحالية'),
-                _customerField(_street, 'الشارع'),
-                _customerField(_workSector, 'قطاع العمل'),
-                _customerField(_profession, 'المهنة / العمل'),
+                _customerField(context, _country, 'الدولة'),
+                _customerField(context, _city, 'مدينة السكن الحالية'),
+                _customerField(context, _street, 'الشارع'),
+                _customerField(context, _workSector, 'قطاع العمل'),
+                _customerField(context, _profession, 'المهنة / العمل'),
                 _customerDropdown(
+                  context,
                   'تصنيف الزبون',
                   _customerStatus,
                   const [
@@ -903,11 +862,11 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     value: _isActive,
                     onChanged: (value) => setState(() => _isActive = value),
                   ),
-                _customerField(_notes, 'ملاحظات', maxLines: 3),
+                _customerField(context, _notes, 'ملاحظات', maxLines: 3),
                 const SizedBox(height: 8),
                 ElevatedButton.icon(
                   onPressed: _saving ? null : _save,
-                  style: _buttonStyle(),
+                  style: _buttonStyle(context),
                   icon: _saving
                       ? const SizedBox(
                           width: 18,
@@ -917,12 +876,12 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                       : const Icon(Icons.save_outlined),
                   label: Text(_isEditing ? 'حفظ التعديلات' : 'حفظ الزبون'),
                 ),
-                const Padding(
+                Padding(
                   padding: EdgeInsets.only(top: 12),
                   child: Text(
                     'راجع البيانات المستخرجة يدوياً. صور الوثائق محفوظة في الخادم ولا تُعرض للعامة.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                    style: TextStyle(fontSize: 12, color: context.colors.muted),
                   ),
                 ),
               ],
@@ -963,6 +922,7 @@ class CustomerDetailScreen extends StatelessWidget {
       ('تاريخ التسجيل', customer.createdAt?.toLocal().toString()),
     ];
     return _customerPage(
+      context,
       title: 'تفاصيل الزبون',
       body: ListView(
         padding: const EdgeInsets.all(18),
@@ -975,10 +935,10 @@ class CustomerDetailScreen extends StatelessWidget {
                 children: [
                   Text(
                     customer.fullNameAr ?? 'بلا اسم',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.bold,
-                      color: customerNavy,
+                      color: context.colors.ink,
                     ),
                   ),
                   const Divider(height: 24),
@@ -999,7 +959,7 @@ class CustomerDetailScreen extends StatelessWidget {
               future: service.getDocumentImage(customer.customerId),
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
-                  return Text('تعذر تحميل الوثيقة: ${snapshot.error}');
+                  return Text(errorMessage(snapshot.error));
                 }
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
@@ -1030,7 +990,7 @@ class CustomerDetailScreen extends StatelessWidget {
                   Navigator.pop(context, updated);
                 }
               },
-              style: _buttonStyle(),
+              style: _buttonStyle(context),
               icon: const Icon(Icons.edit_outlined),
               label: const Text('تعديل بيانات الزبون'),
             ),
@@ -1083,7 +1043,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
     } on Exception catch (error) {
       if (mounted) {
         setState(() {
-          _error = _errorMessage(error);
+          _error = errorMessage(error);
           _loadingCustomers = false;
         });
       }
@@ -1123,7 +1083,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
       });
     } on Exception catch (error) {
       if (mounted && requestId == _statementRequest) {
-        setState(() => _error = _errorMessage(error));
+        setState(() => _error = errorMessage(error));
       }
     } finally {
       if (mounted && requestId == _statementRequest) {
@@ -1240,7 +1200,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
       );
       await Printing.layoutPdf(onLayout: (_) async => pdf.save());
     } on Exception catch (error) {
-      if (mounted) _showMessage(_errorMessage(error));
+      if (mounted) _showMessage(errorMessage(error));
     }
   }
 
@@ -1261,7 +1221,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
         _showMessage('نُسخت بيانات CSV. يمكنك لصقها في Excel.');
       }
     } on Exception catch (error) {
-      if (mounted) _showMessage(_errorMessage(error));
+      if (mounted) _showMessage(errorMessage(error));
     }
   }
 
@@ -1272,6 +1232,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
 
   @override
   Widget build(BuildContext context) => _customerPage(
+    context,
     title: 'كشف تعاملات الزبون',
     body: _loadingCustomers
         ? const Center(child: CircularProgressIndicator())
@@ -1287,6 +1248,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
                       initialValue: _selectedCustomer,
                       isExpanded: true,
                       decoration: _decoration(
+                        context,
                         'الزبون',
                         Icons.person_search_outlined,
                       ),
@@ -1340,7 +1302,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
                         Expanded(
                           child: DropdownButtonFormField<String?>(
                             initialValue: _transactionType,
-                            decoration: _decoration('نوع العملية', Icons.tune),
+                            decoration: _decoration(context, 'نوع العملية', Icons.tune),
                             items: const [
                               DropdownMenuItem(
                                 value: null,
@@ -1370,6 +1332,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
                           child: DropdownButtonFormField<String?>(
                             initialValue: _currency,
                             decoration: _decoration(
+                              context,
                               'العملة',
                               Icons.monetization_on_outlined,
                             ),
@@ -1423,7 +1386,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
                   padding: const EdgeInsets.all(8),
                   child: Text(
                     _error!,
-                    style: const TextStyle(color: Colors.red),
+                    style: TextStyle(color: context.colors.danger),
                   ),
                 ),
               Expanded(
@@ -1489,10 +1452,3 @@ String _dateLabel(DateTime value) =>
     '${value.year.toString().padLeft(4, '0')}-'
     '${value.month.toString().padLeft(2, '0')}-'
     '${value.day.toString().padLeft(2, '0')}';
-
-String _errorMessage(Object error) {
-  if (error is ValidationError) {
-    return 'خطأ في التحقق: ${error.responseBody ?? error.message}';
-  }
-  return error.toString().replaceFirst('Exception: ', '');
-}

@@ -16,7 +16,7 @@ from app.core.tokens import (
     RefreshTokenReuseError,
 )
 from app.core.security import create_access_token
-from app.services.token_service import revoke_refresh_token
+from app.services.token_service import logout_everywhere, revoke_refresh_token
 from app.models.user import User
 from app.models.auth_audit_event import AuthAuditEvent
 from app.models.password_reset_request import PasswordResetRequest as PasswordResetRecord
@@ -33,6 +33,7 @@ from app.services.password_reset_service import (
     InvalidCurrentPassword,
     PasswordChangeNotRequired,
     PasswordChangeRateLimited,
+    ResetRequestForbidden,
     ResetRequestNotFound,
     change_forced_password,
     complete_manager_password_reset,
@@ -153,6 +154,11 @@ def reset_employee_password(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Password reset request not found or no longer available",
+        )
+    except ResetRequestForbidden:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This employee belongs to another branch",
         )
 
     return {
@@ -334,3 +340,20 @@ def logout(
     except Exception:
         db.rollback()
         raise
+
+
+@router.post("/logout-all")
+def logout_all(
+    request: Request,
+    current_user: User = Depends(get_authenticated_user),
+    db: Session = Depends(get_db),
+):
+    """End all sessions of the signed-in user, on every device. Nothing in the request
+    can name another user."""
+    # Read now: a retry after a deadlock starts with an empty session.
+    user_id = current_user.user_id
+    ip_address = request.client.host if request.client else None
+    count = run_with_deadlock_retry(
+        db, lambda: logout_everywhere(db, user_id, ip_address)
+    )
+    return {"message": "Logged out of all sessions", "revoked_sessions": count}

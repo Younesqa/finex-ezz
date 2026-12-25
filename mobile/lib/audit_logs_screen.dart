@@ -2,8 +2,10 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
 import 'services/api_client.dart';
 import 'services/api_config.dart';
+import 'services/api_errors.dart';
 
 class AuditLogsScreen extends StatefulWidget {
   const AuditLogsScreen({super.key});
@@ -35,7 +37,7 @@ class _AuditLogsScreenState extends State<AuditLogsScreen> {
         Uri.parse(ApiConfig.authAuditLogEndpoint),
       );
       if (response.statusCode != 200) {
-        throw Exception(_responseMessage(response.body));
+        throw ApiFailure(jsonDecode(response.body), 'تعذر تحميل سجل التدقيق.');
       }
       final decoded = jsonDecode(response.body);
       if (decoded is! List) {
@@ -52,22 +54,16 @@ class _AuditLogsScreenState extends State<AuditLogsScreen> {
       }).toList();
       if (mounted) setState(() => _events = events);
     } on ApiClientException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted) setState(() => _error = describeApiError(error));
     } on Exception catch (error) {
       if (mounted) {
         setState(
-          () => _error = error.toString().replaceFirst('Exception: ', ''),
+          () => _error = errorMessage(error),
         );
       }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
-  }
-
-  String _responseMessage(String body) {
-    final decoded = jsonDecode(body);
-    final detail = decoded is Map ? decoded['detail'] : null;
-    return detail is String ? detail : 'تعذر تحميل سجل التدقيق.';
   }
 
   String _eventLabel(String type) => switch (type) {
@@ -98,11 +94,11 @@ class _AuditLogsScreenState extends State<AuditLogsScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xFFF8F9FB),
+    backgroundColor: context.colors.background,
     appBar: AppBar(
       title: const Text('سجل التدقيق الأمني'),
       centerTitle: true,
-      backgroundColor: const Color(0xFF001329),
+      backgroundColor: context.colors.bar,
       foregroundColor: Colors.white,
       actions: [
         IconButton(
@@ -138,8 +134,8 @@ class _AuditLogsScreenState extends State<AuditLogsScreen> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                const Card(
-                  color: Color(0xFFFFF5D7),
+                Card(
+                  color: context.colors.notice,
                   child: Padding(
                     padding: EdgeInsets.all(12),
                     child: Text(
@@ -158,7 +154,7 @@ class _AuditLogsScreenState extends State<AuditLogsScreen> {
                                 event['event_type'] == 'password_change_failed'
                             ? Icons.warning_amber
                             : Icons.shield_outlined,
-                        color: const Color(0xFF001329),
+                        color: context.colors.ink,
                       ),
                       title: Text(
                         _eventLabel(event['event_type'] as String),

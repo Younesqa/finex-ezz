@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_theme.dart';
 import 'services/api_client.dart';
 import 'services/api_config.dart';
+import 'services/api_errors.dart';
 
 class PasswordResetRequestsScreen extends StatefulWidget {
   const PasswordResetRequestsScreen({super.key});
@@ -39,7 +41,7 @@ class _PasswordResetRequestsScreenState
         Uri.parse(ApiConfig.passwordResetRequestsEndpoint),
       );
       if (response.statusCode != 200) {
-        throw Exception(_responseMessage(response.body));
+        throw ApiFailure(jsonDecode(response.body), 'تعذر إكمال الطلب.');
       }
       final decoded = jsonDecode(response.body);
       if (decoded is! List) {
@@ -56,11 +58,11 @@ class _PasswordResetRequestsScreenState
       }).toList();
       if (mounted) setState(() => _requests = requests);
     } on ApiClientException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted) setState(() => _error = describeApiError(error));
     } on Exception catch (error) {
       if (mounted) {
         setState(
-          () => _error = error.toString().replaceFirst('Exception: ', ''),
+          () => _error = errorMessage(error),
         );
       }
     } finally {
@@ -80,7 +82,7 @@ class _PasswordResetRequestsScreenState
         ),
       );
       if (response.statusCode != 200) {
-        throw Exception(_responseMessage(response.body));
+        throw ApiFailure(jsonDecode(response.body), 'تعذر إكمال الطلب.');
       }
       final decoded = jsonDecode(response.body);
       if (decoded is! Map<String, dynamic> ||
@@ -97,21 +99,15 @@ class _PasswordResetRequestsScreenState
         await _showTemporaryPassword(temporaryPassword);
       }
     } on ApiClientException catch (error) {
-      if (mounted) _showMessage(error.message);
+      if (mounted) _showMessage(describeApiError(error));
     } on Exception catch (error) {
       if (mounted) {
-        _showMessage(error.toString().replaceFirst('Exception: ', ''));
+        _showMessage(errorMessage(error));
       }
     } finally {
       _processing.remove(requestId);
       if (mounted) setState(() {});
     }
-  }
-
-  String _responseMessage(String body) {
-    final decoded = jsonDecode(body);
-    final detail = decoded is Map ? decoded['detail'] : null;
-    return detail is String ? detail : 'تعذر إكمال الطلب.';
   }
 
   Future<void> _showTemporaryPassword(String temporaryPassword) async {
@@ -169,11 +165,11 @@ class _PasswordResetRequestsScreenState
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xFFF8F9FB),
+    backgroundColor: context.colors.background,
     appBar: AppBar(
       title: const Text('طلبات إعادة تعيين كلمة المرور'),
       centerTitle: true,
-      backgroundColor: const Color(0xFF001329),
+      backgroundColor: context.colors.bar,
       foregroundColor: Colors.white,
       actions: [
         IconButton(

@@ -11,6 +11,10 @@ class Cashbox(Base):
     branch_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("branches.branch_id"), nullable=False
     )
+    # Owner of an employee cashbox; NULL for a cashbox of the whole branch.
+    user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.user_id"), nullable=True
+    )
     currency_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("currencies.currency_id"), nullable=False
     )

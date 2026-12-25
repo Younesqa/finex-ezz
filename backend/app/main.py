@@ -1,4 +1,5 @@
 ﻿from fastapi import FastAPI, Depends
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
@@ -7,12 +8,22 @@ from sqlalchemy.orm import Session
 from app.api.auth import router as auth_router
 from app.api.cashboxes import router as cashboxes_router
 from app.api.customers import router as customers_router
+from app.core.db_actor import ActorProofRefused
 from app.db.session import get_db
+from app.services.push_service import PushNotInstalled
 from app.api.exchange_rates import router as exchange_rates_router
+from app.api.exchanges import router as exchanges_router
+from app.api.payout_authorizations import router as payout_authorizations_router
 from app.api.transfers import router as transfers_router
+from app.api.valuation_rates import router as valuation_rates_router
 from app.api.branches import router as branches_router
 from app.api.users import router as users_router
+from app.api.employee_transfers import router as employee_transfers_router
 from app.api.attendance import router as attendance_router
+from app.api.notifications import router as notifications_router
+from app.api.push import router as push_router
+from app.api.reports import router as reports_router
+from app.api.vouchers import router as vouchers_router
 
 # Increase max body size for large image uploads (10MB)
 class MaxBodySizeMiddleware(BaseHTTPMiddleware):
@@ -40,10 +51,35 @@ app.include_router(cashboxes_router)
 app.include_router(customers_router)
 app.include_router(customers_router, prefix="/api")
 app.include_router(exchange_rates_router)
+app.include_router(exchanges_router)
 app.include_router(transfers_router)
+app.include_router(payout_authorizations_router)
+app.include_router(valuation_rates_router)
 app.include_router(branches_router)
 app.include_router(users_router)
+app.include_router(employee_transfers_router)
 app.include_router(attendance_router)
+app.include_router(notifications_router)
+app.include_router(push_router)
+app.include_router(reports_router)
+app.include_router(vouchers_router)
+
+@app.exception_handler(ActorProofRefused)
+def actor_proof_refused(_request: Request, _error: ActorProofRefused):
+    # A deployment error: app/install_actor_key.py was not run for this SECRET_KEY.
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "تعذّر التحقق من هوية المستخدم في قاعدة البيانات. راجع مسؤول النظام."},
+    )
+
+
+@app.exception_handler(PushNotInstalled)
+def push_not_installed(_request: Request, _error: PushNotInstalled):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "التنبيهات الفورية غير مفعّلة على الخادم بعد."},
+    )
+
 
 @app.get("/")
 def root():

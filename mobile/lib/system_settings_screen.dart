@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'app_theme.dart';
+import 'phone_number_field.dart';
 import 'session_context.dart';
-
-const _navy = Color(0xFF001329);
-const _gold = Color(0xFFFFB900);
 
 /// UI-only draft. No settings are persisted until the authenticated backend
 /// GET/PATCH settings and logo-upload endpoints are integrated.
@@ -61,7 +60,7 @@ class _SystemSettingsScreenState extends State<SystemSettingsScreen> {
         keyboardType: type,
         decoration: InputDecoration(
           labelText: label, hintText: hint, filled: true,
-          fillColor: Colors.white, border: const OutlineInputBorder(),
+          fillColor: context.colors.field, border: const OutlineInputBorder(),
         ),
       ),
     );
@@ -73,7 +72,7 @@ class _SystemSettingsScreenState extends State<SystemSettingsScreen> {
       margin: const EdgeInsets.only(bottom: 12),
       clipBehavior: Clip.antiAlias,
       child: ExpansionTile(
-        leading: Icon(icon, color: _navy),
+        leading: Icon(icon, color: context.colors.ink),
         title: Text(title, textAlign: TextAlign.right,
           style: const TextStyle(fontWeight: FontWeight.bold)),
         subtitle: Text(subtitle, textAlign: TextAlign.right),
@@ -98,16 +97,16 @@ class _SystemSettingsScreenState extends State<SystemSettingsScreen> {
     if (!FinExSession.hasPermission('manage_system_settings')) {
       return Scaffold(
         appBar: AppBar(title: const Text('غير مصرح'),
-          backgroundColor: _navy, foregroundColor: Colors.white),
+          backgroundColor: context.colors.bar, foregroundColor: Colors.white),
         body: const Center(child: Text('إعدادات النظام مخصصة للمدير فقط')),
       );
     }
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FB),
+      backgroundColor: context.colors.background,
       appBar: AppBar(title: const Text('إعدادات النظام'),
-        centerTitle: true, backgroundColor: _navy, foregroundColor: Colors.white),
+        centerTitle: true, backgroundColor: context.colors.bar, foregroundColor: Colors.white),
       body: ListView(padding: const EdgeInsets.all(14), children: [
-        const Card(color: Color(0xFFFFF5D7), child: Padding(
+        Card(color: context.colors.notice, child: Padding(
           padding: EdgeInsets.all(12),
           child: Text('إعدادات المدير — نموذج واجهة فقط. القيم التي تدخلها هنا لا تُحفظ بعد إغلاق الشاشة، ولا تغيّر رسوم الحوالات أو سياسات الأمان قبل ربط Backend.',
             textAlign: TextAlign.right),
@@ -117,7 +116,19 @@ class _SystemSettingsScreenState extends State<SystemSettingsScreen> {
           subtitle: 'الاسم والشعار والعنوان ووسائل الاتصال', children: [
             _field('اسم الشركة بالعربي *', _companyAr, hint: 'اسم شركة الصرافة'),
             _field('اسم الشركة بالإنجليزي', _companyEn),
-            _field('رقم هاتف الشركة', _phone, type: TextInputType.phone),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: PhoneNumberField(
+                controller: _phone,
+                required: false,
+                allowLandline: true,
+                textAlign: TextAlign.right,
+                decoration: InputDecoration(
+                  labelText: 'رقم هاتف الشركة (محمول أو أرضي)', filled: true,
+                  fillColor: context.colors.field, border: OutlineInputBorder(),
+                ),
+              ),
+            ),
             _field('عنوان الشركة', _address),
             _field('البريد الإلكتروني', _email,
               type: TextInputType.emailAddress),
@@ -126,9 +137,9 @@ class _SystemSettingsScreenState extends State<SystemSettingsScreen> {
               icon: const Icon(Icons.add_photo_alternate_outlined),
               label: Text(_logo == null ? 'اختيار شعار الشركة' : 'الشعار المختار: ${_logo!.name}'),
             ),
-            const Text('الشعار المختار محلياً للمعاينة؛ لم يُرفع إلى الخادم.',
+            Text('الشعار المختار محلياً للمعاينة؛ لم يُرفع إلى الخادم.',
               textAlign: TextAlign.right,
-              style: TextStyle(color: Colors.black54, fontSize: 12)),
+              style: TextStyle(color: context.colors.muted, fontSize: 12)),
           ]),
         _section(icon: Icons.receipt_long_outlined,
           title: 'إعدادات الفواتير والسندات',
@@ -139,9 +150,9 @@ class _SystemSettingsScreenState extends State<SystemSettingsScreen> {
               value: _showAddress, onChanged: (v) => setState(() => _showAddress = v)),
             _field('نص أسفل الفاتورة / السند', _receiptFooter,
               hint: 'شكراً لتعاملكم معنا'),
-            const Text('تُطبق الإعدادات على قوالب PDF بعد الربط مع Backend.',
+            Text('تُطبق الإعدادات على قوالب PDF بعد الربط مع Backend.',
               textAlign: TextAlign.right,
-              style: TextStyle(color: Colors.black54, fontSize: 12)),
+              style: TextStyle(color: context.colors.muted, fontSize: 12)),
           ]),
         _section(icon: Icons.print_outlined, title: 'إعدادات الطباعة',
           subtitle: 'حجم الورق الافتراضي', children: [
@@ -160,9 +171,9 @@ class _SystemSettingsScreenState extends State<SystemSettingsScreen> {
           subtitle: 'رسوم الحوالات والحدود العامة', children: [
             _numberField('رسوم الحوالة الافتراضية (قيمة مقترحة)', _transferFee),
             _numberField('الحد الأعلى للحوالة (قيمة مقترحة)', _transferLimit),
-            const Text('الرسوم والحدود لا تصبح نافذة إلا بعد تحقق Backend منها وحفظها؛ ولا تتجاوز قواعد التحقق الإلزامية.',
+            Text('الرسوم والحدود لا تصبح نافذة إلا بعد تحقق Backend منها وحفظها؛ ولا تتجاوز قواعد التحقق الإلزامية.',
               textAlign: TextAlign.right,
-              style: TextStyle(color: Colors.black54, fontSize: 12)),
+              style: TextStyle(color: context.colors.muted, fontSize: 12)),
           ]),
         _section(icon: Icons.shield_outlined, title: 'إعدادات الأمان',
           subtitle: 'مدة الجلسة وسياسة كلمات المرور', children: [
@@ -173,17 +184,17 @@ class _SystemSettingsScreenState extends State<SystemSettingsScreen> {
               value: _requirePasswordChange,
               onChanged: (v) => setState(() => _requirePasswordChange = v),
             ),
-            const Text('تطبيق سياسات الأمان والتحقق من صلاحيات المدير مسؤولية Backend.',
+            Text('تطبيق سياسات الأمان والتحقق من صلاحيات المدير مسؤولية Backend.',
               textAlign: TextAlign.right,
-              style: TextStyle(color: Colors.black54, fontSize: 12)),
+              style: TextStyle(color: context.colors.muted, fontSize: 12)),
           ]),
         const SizedBox(height: 8),
         ElevatedButton.icon(
           onPressed: _notConnected,
           icon: const Icon(Icons.info_outline),
           label: const Text('معاينة الإعدادات — الحفظ بانتظار Backend'),
-          style: ElevatedButton.styleFrom(backgroundColor: _gold,
-            foregroundColor: _navy, minimumSize: const Size.fromHeight(52)),
+          style: ElevatedButton.styleFrom(backgroundColor: AppColors.gold,
+            foregroundColor: AppColors.onGold, minimumSize: const Size.fromHeight(52)),
         ),
         const SizedBox(height: 24),
       ]),

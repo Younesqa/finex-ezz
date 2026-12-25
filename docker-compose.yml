@@ -11,7 +11,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
 
     ports:
-      - "5433:5432"
+      # This computer only; other machines on the network cannot reach the database.
+      - "127.0.0.1:5433:5432"
 
     volumes:
       - finex_ezz_data:/var/lib/postgresql/data
