@@ -72,17 +72,6 @@ def set_login_password(connection: psycopg.Connection, password: str) -> None:
         sql.Literal(hashed)))
 
 
-def validate_constraints(connection: psycopg.Connection) -> None:
-    """Migrations add some constraints NOT VALID, for the old rows of an existing database.
-    There they were validated by hand; a new database has no old rows."""
-    for table, name in connection.execute(
-            """SELECT conrelid::regclass::text, conname FROM pg_constraint
-               WHERE NOT convalidated AND connamespace = 'public'::regnamespace""").fetchall():
-        connection.execute(sql.SQL("ALTER TABLE {} VALIDATE CONSTRAINT {}").format(
-            sql.SQL(table), sql.Identifier(name)))
-        print(f"  validated {name}", flush=True)
-
-
 def build(url: str | None, confirmed: str, disposable: bool) -> Target:
     target = (db_safety.check_test_target(url, VARIABLE) if disposable
               else db_safety.parse(url, VARIABLE))
@@ -113,7 +102,6 @@ def build(url: str | None, confirmed: str, disposable: bool) -> Target:
     alembic(target, "upgrade", "head")
     with target.connect(autocommit=True) as connection:
         _run_file(connection, "finex_system_owner.sql")
-        validate_constraints(connection)
         if os.environ.get("FINEX_APP_LOGIN_PASSWORD"):
             set_login_password(connection, os.environ["FINEX_APP_LOGIN_PASSWORD"])
         revisions = [row[0] for row in
