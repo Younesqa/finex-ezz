@@ -457,8 +457,13 @@ def test_guard_refuses_a_database_without_test_in_its_name(engine):
         other.dispose()
 
 
-def test_guard_knows_the_development_database():
-    assert "ezz_finex_db" in _configured_database_names()
+def test_guard_reads_the_application_database_from_env(tmp_path, monkeypatch):
+    # A file of its own: .env exists on a development computer only.
+    env = tmp_path / ".env"
+    env.write_text("DATABASE_URL=postgresql+psycopg://api:x@localhost:5433/EZZ_finex_db\n"
+                   "POSTGRES_DB=ezz_other_db\n", encoding="utf-8")
+    monkeypatch.setitem(globals(), "PROJECT_ENV", env)
+    assert _configured_database_names() == {"ezz_finex_db", "ezz_other_db"}
 
 
 def test_guard_refuses_the_database_configured_in_env(engine, monkeypatch):

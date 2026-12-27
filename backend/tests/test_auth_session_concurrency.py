@@ -15,6 +15,7 @@ run Alembic migrations.
 """
 
 import os
+import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -300,11 +301,18 @@ class IsolatedDatabaseGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "hosts the application database"):
             _create_isolated_database()
 
-    def test_the_real_env_points_elsewhere(self):
-        address, names = self.original()
-        self.assertIn("ezz_finex_db", names)
-        server = make_url(TEST_SERVER_URL)
-        self.assertNotEqual(address, (server.host, server.port))
+    def test_the_application_database_is_read_from_env(self):
+        # A file of its own: .env exists on a development computer only. That the real one
+        # points elsewhere is checked by conftest.py before any test.
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            env.write_text(
+                "DATABASE_URL=postgresql+psycopg://api:x@localhost:5433/ezz_finex_db\n"
+                "POSTGRES_DB=ezz_other_db\n", encoding="utf-8")
+            with patch.dict(globals(), PROJECT_ENV=env):
+                self.assertEqual(
+                    self.original(),
+                    (("127.0.0.1", 5433), {"ezz_finex_db", "ezz_other_db"}))
 
     def test_created_database_is_named_for_auth_tests_and_dropped(self):
         url, drop = _create_isolated_database()
