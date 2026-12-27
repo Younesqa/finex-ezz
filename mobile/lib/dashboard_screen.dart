@@ -15,7 +15,6 @@ import 'finance_screen.dart';
 import 'session_context.dart';
 import 'notifications_panel.dart';
 import 'database_modules_screen.dart';
-import 'users_screen.dart';
 import 'reports_screen.dart';
 import 'services/transfer_service.dart' show TransferView;
 import 'transfer_store.dart';
@@ -136,13 +135,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void _drawerOpen(Widget screen) {
     Navigator.pop(context);
     Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
-  }
-
-  void _drawerComingSoon(String section) {
-    Navigator.pop(context);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text('قسم $section سيتم تفعيله بعد تجهيز شاشته وربطه بالنظام.'),
-    ));
   }
 
   Future<void> _logout() async {

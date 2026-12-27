@@ -140,7 +140,6 @@ class _StubApiClient extends ApiClient {
   _StubApiClient({
     this.getResponse,
     this.postResponse,
-    this.patchResponse,
   }) : super(
           authService: _FakeAuthService(),
           sessionManager: _FakeSessionManager(_FakeAuthService()),
@@ -148,7 +147,6 @@ class _StubApiClient extends ApiClient {
 
   final http.Response? getResponse;
   final http.Response? postResponse;
-  final http.Response? patchResponse;
   Uri? lastUri;
   Object? lastBody;
   Map<String, String>? lastHeaders;
@@ -170,18 +168,6 @@ class _StubApiClient extends ApiClient {
     lastBody = body;
     lastHeaders = headers;
     return postResponse!;
-  }
-
-  @override
-  Future<http.Response> patch(
-    Uri uri, {
-    Map<String, String>? headers,
-    Object? body,
-  }) async {
-    lastUri = uri;
-    lastBody = body;
-    lastHeaders = headers;
-    return patchResponse!;
   }
 }
 

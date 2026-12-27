@@ -93,8 +93,16 @@ def test_the_second_copy_must_be_elsewhere_and_the_key_too(tmp_path, key, tools)
 def test_two_copies_are_a_success(tmp_path, key, tools, monkeypatch):
     here, there = tmp_path / "a", tmp_path / "b"
     real = os.stat
-    monkeypatch.setattr(tool.os, "stat", lambda path, **more: argparse.Namespace(st_dev=2)
-                        if path == there else real(path, **more))
+
+    def stat(path, **more):
+        found = real(path, **more)
+        if path != there:
+            return found
+        fields = list(found)
+        fields[2] = found.st_dev + 1  # st_dev: another disk; the rest stays real
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(tool.os, "stat", stat)
     tool.backup(options(key_file=key, to=here, offsite=there))
     (one,), (two,) = here.iterdir(), there.iterdir()
     assert one.name == two.name and one.read_bytes() == two.read_bytes()
