@@ -3,12 +3,15 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.api.auth import router as auth_router
 from app.api.cashboxes import router as cashboxes_router
 from app.api.customers import router as customers_router
+from app.core.config import settings
 from app.core.db_actor import ActorProofRefused
+from app.core.startup import check_database_account
 from app.db.session import get_db
 from app.services.push_service import PushNotInstalled
 from app.api.exchange_rates import router as exchange_rates_router
@@ -41,9 +44,17 @@ app = FastAPI(
     title="FinEx API",
     version="1.0.0",
     description="FinEx Currency Exchange Backend",
+    lifespan=check_database_account,
+    # The documentation lists every route; in production nobody needs it.
+    **({"docs_url": None, "redoc_url": None, "openapi_url": None}
+       if settings.is_production else {}),
 )
 
 app.add_middleware(MaxBodySizeMiddleware)
+if settings.allowed_hosts:
+    # The two local names serve the health check of the container.
+    app.add_middleware(TrustedHostMiddleware,
+                       allowed_hosts=[*settings.allowed_hosts, "localhost", "127.0.0.1"])
 
 app.include_router(auth_router)
 app.include_router(auth_router, prefix="/api")

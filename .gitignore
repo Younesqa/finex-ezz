@@ -5,6 +5,9 @@
 **/.env
 **/.env.*
 **/secrets/
+# The filled-in settings of a server; only the *.example files belong in Git
+deploy/*.env
+*.backup
 *.pem
 *.key
 
@@ -43,6 +46,10 @@ private_data/employee_id_images/
 # Database backups and dumps
 *.dump
 *.sql
+# ... except the hand-written files that a new database is built from
+!database/baseline/*.sql
+!database/finex_app_privileges.sql
+!database/finex_system_owner.sql
 *.sqlite
 *.db
 
@@ -76,5 +83,3 @@ lib_comparison_inventory.txt
 mobile/lib_comparison_inventory.txt
 phase2_auth_dashboard_comparison.txt
 phase3_final_comprehensive_analysis.txt
-
-.env.example

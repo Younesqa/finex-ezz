@@ -1,0 +1,14 @@
+# HTTPS with a certificate that Caddy gets and renews. HTTP is redirected to it. Caddy drops
+# an X-Forwarded-For that a client sends and writes its own.
+{$FINEX_DOMAIN} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	request_body {
+		max_size 10MB
+	}
+	# The names of the parts inside are nobody's business; an outside monitor uses /health.
+	reverse_proxy api:8000
+}

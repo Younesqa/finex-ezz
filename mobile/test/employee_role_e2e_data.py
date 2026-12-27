@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, text
 
 sys.path.insert(0, ".")
 
+import db_safety  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 
 PASSWORD = "E2e-Passw0rd!1"
@@ -23,9 +24,8 @@ PERMISSIONS = (
     "can_view_customer_documents", "can_view_customers", "can_manage_customers",
 )
 
+db_safety.connect_test_database(os.environ["FINEX_TEST_DB_URL"]).close()
 engine = create_engine(os.environ["FINEX_TEST_DB_URL"])
-if "test" not in (engine.url.database or "").lower():
-    raise SystemExit("Refusing to run on a non-test database")
 tag, password = uuid4().hex[:8], hash_password(PASSWORD)
 with engine.begin() as db:
     branch = db.execute(text(

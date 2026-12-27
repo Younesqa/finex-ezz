@@ -1,0 +1,171 @@
+# Every push and pull request. The databases here live only as long as the job; no secret of
+# the project is used, and db_safety.py refuses any database that is not disposable.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # A skipped test is not a passed one.
+  FINEX_FAIL_ON_SKIP: "1"
+  PYTHON: "3.15"
+
+jobs:
+  backend:
+    name: Backend, clean installation and tests without PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}" }
+      - name: The API starts with requirements.txt alone
+        env:
+          DATABASE_URL: postgresql+psycopg://nobody:none@127.0.0.1:1/finex_no_database
+          SECRET_KEY: only-for-this-check
+        run: |
+          python -m venv /tmp/clean
+          /tmp/clean/bin/pip install -q -r requirements.txt
+          /tmp/clean/bin/pip check
+          /tmp/clean/bin/python -c "import app.main"
+      - run: pip install -q -r requirements-dev.txt
+      - run: python -m pytest -q -m "not postgres"
+
+  postgres:
+    name: Backend, a new database and the PostgreSQL tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults: { run: { working-directory: backend } }
+    services:
+      postgres:
+        image: postgres:17.11
+        env:
+          POSTGRES_PASSWORD: ci-owner-password
+          POSTGRES_DB: finex_ci_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      FINEX_BUILD_DB_URL: postgresql+psycopg://postgres:ci-owner-password@127.0.0.1:5432/finex_ci_test
+      FINEX_TEST_DB_URL: postgresql+psycopg://postgres:ci-owner-password@127.0.0.1:5432/finex_ci_test
+      FINEX_TEST_APP_DB_URL: postgresql+psycopg://finex_app_login:ci-app-login-password@127.0.0.1:5432/finex_ci_test
+      FINEX_APP_LOGIN_PASSWORD: ci-app-login-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}" }
+      - run: pip install -q -r requirements-dev.txt
+      - name: Build a database from the files of the project
+        run: python build_database.py --confirm finex_ci_test --disposable-test
+      - name: Back it up and restore it under another name
+        env:
+          FINEX_BACKUP_DB_URL: ${{ env.FINEX_BUILD_DB_URL }}
+          FINEX_RESTORE_DB_URL: postgresql+psycopg://postgres:ci-owner-password@127.0.0.1:5432/finex_ci_restored
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          set -eu
+          docker exec "$POSTGRES" createdb -U postgres finex_ci_restored
+          mkdir /tmp/keys && python backup_database.py new-key /tmp/keys/backup.key
+          # /dev/shm is another device, as the second copy must be.
+          python backup_database.py backup --container "$POSTGRES" --key-file /tmp/keys/backup.key \
+            --to /tmp/backups --offsite /dev/shm/backups
+          python backup_database.py restore /dev/shm/backups/*.backup --container "$POSTGRES" \
+            --key-file /tmp/keys/backup.key --confirm finex_ci_restored
+          # PostgreSQL writes the casts of a CHECK differently once they were restored.
+          for database in finex_ci_test finex_ci_restored; do
+            docker exec "$POSTGRES" pg_dump -U postgres "$database" \
+              | grep -v '^\\\(un\)\?restrict ' \
+              | sed -E 's/::text\[\]|::text|::character varying|[()]//g' > "/tmp/$database.sql"
+          done
+          diff /tmp/finex_ci_test.sql /tmp/finex_ci_restored.sql
+          docker exec "$POSTGRES" dropdb -U postgres finex_ci_restored
+      - run: python -m pytest -q -m postgres
+
+  flutter:
+    name: Flutter, analysis and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: { run: { working-directory: mobile } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: "3.50.4", cache: true }
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-fatal-infos
+      # The *_e2e_test.dart files need a running API; the next job has one.
+      - run: flutter test $(ls test/*_test.dart | grep -v _e2e_)
+
+  e2e:
+    name: Flutter against the real API and a new database
+    needs: [backend, postgres, flutter]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17.11
+        env:
+          POSTGRES_PASSWORD: ci-owner-password
+          POSTGRES_DB: finex_e2e_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      FINEX_BUILD_DB_URL: postgresql+psycopg://postgres:ci-owner-password@127.0.0.1:5432/finex_e2e_test
+      FINEX_TEST_DB_URL: postgresql+psycopg://postgres:ci-owner-password@127.0.0.1:5432/finex_e2e_test
+      FINEX_APP_LOGIN_PASSWORD: ci-app-login-password
+      SECRET_KEY: only-for-ci-0123456789abcdef0123456789abcdef
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}" }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: "3.50.4", cache: true }
+      - run: pip install -q -r backend/requirements-dev.txt
+      - run: flutter pub get --enforce-lockfile
+        working-directory: mobile
+      - name: Build the database and start the API with its restricted login
+        working-directory: backend
+        run: |
+          python build_database.py --confirm finex_e2e_test --disposable-test
+          DATABASE_URL="$FINEX_TEST_DB_URL" python -m app.install_actor_key
+          DATABASE_URL=postgresql+psycopg://finex_app_login:ci-app-login-password@127.0.0.1:5432/finex_e2e_test \
+            nohup python -m uvicorn app.main:app --port 8001 --no-access-log > /tmp/api.log 2>&1 &
+          curl --retry 30 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:8001/health
+      - name: Each test with its own data
+        working-directory: backend
+        env:
+          # The scripts below import the settings; they must not be sent anywhere else.
+          DATABASE_URL: postgresql+psycopg://nobody:none@127.0.0.1:1/finex_no_database
+        run: |
+          set -eu
+          run() {  # test, data script, its arguments
+            local test=$1 script=$2; shift 2
+            local defines; defines=$(python "$script" "$@")
+            (cd ../mobile && flutter test "test/${test}_e2e_test.dart" \
+              --dart-define=FINEX_API_BASE_URL=http://127.0.0.1:8001 \
+              --dart-define=E2E_PYTHON="$(which python)" $defines)
+            tag=$(sed -E 's/.*E2E_TAG=([^ ]+).*/\1/' <<< "$defines")
+          }
+          data=../mobile/test
+          run transfer tests/transfer_e2e_data.py seed
+          python tests/transfer_e2e_data.py verify "$tag"
+          run attendance $data/attendance_e2e_data.py seed
+          python $data/attendance_e2e_data.py verify "$tag"
+          run payout_authorization $data/payout_authorization_e2e_data.py seed
+          python $data/payout_authorization_e2e_data.py verify "$tag"
+          run notifications $data/payout_authorization_e2e_data.py seed
+          run employee_transfers $data/payout_authorization_e2e_data.py seed
+          run employee_role $data/employee_role_e2e_data.py
+      - if: failure()
+        run: tail -n 100 /tmp/api.log
