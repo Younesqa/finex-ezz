@@ -402,14 +402,10 @@ def test_reversed_currency_pair_is_refused(world, api):
     ) == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Known defect: the database refusal (Invalid currency pair priority) "
-    "is not translated, so the API answers HTTP 500 instead of 400.",
-)
 def test_reversed_currency_pair_is_a_client_error(world, api):
     response = _post_reversed_pair(world, api)
     assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "Invalid currency pair priority"
 
 
 def test_rate_values_are_validated(world, api):
