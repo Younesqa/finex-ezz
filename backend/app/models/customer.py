@@ -8,6 +8,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -19,8 +20,11 @@ from app.db.base import Base
 class Customer(Base):
     __tablename__ = "customers"
     __table_args__ = (
+        # The target of the composite key of transactions.
+        UniqueConstraint("customer_id", "branch_id", name="uq_customers_id_branch"),
         Index(
-            "uq_customers_document_identity",
+            "uq_customers_branch_document_identity",
+            "branch_id",
             "document_type",
             func.upper(func.trim(text("document_number"))),
             unique=True,
@@ -58,10 +62,10 @@ class Customer(Base):
     document_image_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     profession: Mapped[str | None] = mapped_column(String(150), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    branch_id: Mapped[int | None] = mapped_column(
+    branch_id: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("branches.branch_id", ondelete="RESTRICT"),
-        nullable=True,
+        nullable=False,
         index=True,
     )
     created_by_user_id: Mapped[int | None] = mapped_column(

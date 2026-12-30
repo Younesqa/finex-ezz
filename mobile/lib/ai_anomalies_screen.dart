@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'app_theme.dart';
 import 'session_context.dart';
 
 /// Read-only AI alerts. Backend must enforce branch and cashbox scope and permissions.
@@ -52,10 +53,10 @@ class _AiAnomaliesScreenState extends State<AiAnomaliesScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xFFF8F9FB),
+    backgroundColor: context.colors.background,
     appBar: AppBar(
       title: const Text('تنبيهات الذكاء الاصطناعي'), centerTitle: true,
-      backgroundColor: const Color(0xFF001329), foregroundColor: Colors.white,
+      backgroundColor: context.colors.bar, foregroundColor: Colors.white,
     ),
     body: ValueListenableBuilder<List<AiAnomaly>>(
       valueListenable: AiAnomaliesStore.alerts,
@@ -78,7 +79,7 @@ class _AiAnomaliesScreenState extends State<AiAnomaliesScreen> {
           return true;
         }).toList()..sort((a, b) => b.detectedAt.compareTo(a.detectedAt));
         return ListView(padding: const EdgeInsets.all(16), children: [
-          const Card(color: Color(0xFFFFF5D7), child: Padding(
+          Card(color: context.colors.notice, child: Padding(
             padding: EdgeInsets.all(14),
             child: Text('تنبيهات للمراجعة فقط، ولا تثبت وقوع مخالفة. منع العمليات المكررة والتحقق من الصلاحيات والرصيد مسؤولية Backend.', textAlign: TextAlign.right),
           )),
@@ -139,10 +140,10 @@ class _AiAnomaliesScreenState extends State<AiAnomaliesScreen> {
             textAlign: TextAlign.right,
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
-          if (filtered.isEmpty) const Card(child: Padding(
+          if (filtered.isEmpty) Card(child: Padding(
             padding: EdgeInsets.all(28),
             child: Column(children: [
-              Icon(Icons.shield_outlined, size: 42, color: Colors.grey),
+              Icon(Icons.shield_outlined, size: 42, color: context.colors.muted),
               SizedBox(height: 12),
               Text('لا توجد تنبيهات متاحة حالياً', textAlign: TextAlign.center),
               SizedBox(height: 8),
@@ -152,7 +153,7 @@ class _AiAnomaliesScreenState extends State<AiAnomaliesScreen> {
           )),
           for (final a in filtered) Card(child: ExpansionTile(
             leading: Icon(Icons.warning_amber_rounded,
-              color: a.severity == 'high' ? Colors.red : Colors.orange),
+              color: a.severity == 'high' ? context.colors.danger : context.colors.warning),
             title: Text(a.title, textAlign: TextAlign.right),
             subtitle: Text('${a.branchName} • ${_severityLabel(a.severity)} • ${_statusLabel(a.status)}',
               textAlign: TextAlign.right),

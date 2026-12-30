@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'api_client.dart';
 import 'api_config.dart';
+import 'api_errors.dart';
 
 class BranchRecord {
   const BranchRecord({
@@ -72,7 +73,7 @@ class BranchService {
     final response = await _apiClient.get(uri);
     final decoded = _decode(response.body);
     if (response.statusCode != 200) {
-      throw Exception(_errorMessage(decoded, 'تعذر تحميل الفروع.'));
+      throw ApiFailure(decoded, 'تعذر تحميل الفروع.');
     }
     if (decoded is! List) {
       throw const FormatException('استجابة الفروع من الخادم غير صالحة.');
@@ -142,7 +143,7 @@ class BranchService {
   ) {
     final decoded = _decode(body);
     if (statusCode != expectedStatus) {
-      throw Exception(_errorMessage(decoded, 'تعذر حفظ بيانات الفرع.'));
+      throw ApiFailure(decoded, 'تعذر حفظ بيانات الفرع.');
     }
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('استجابة الفرع من الخادم غير صالحة.');
@@ -156,54 +157,6 @@ class BranchService {
     } on FormatException {
       throw const FormatException('استجابة الخادم غير صالحة.');
     }
-  }
-
-  String _errorMessage(dynamic decoded, String fallback) {
-    final detail = decoded is Map ? decoded['detail'] : null;
-    if (detail is String) return detail;
-    if (detail is List) {
-      final errors = detail
-          .whereType<Map>()
-          .map(_validationErrorMessage)
-          .where((message) => message.isNotEmpty)
-          .toSet()
-          .toList();
-      if (errors.isNotEmpty) return errors.join('\n');
-    }
-    return fallback;
-  }
-
-  String _validationErrorMessage(Map error) {
-    final location = error['loc'];
-    final field = location is List && location.isNotEmpty
-        ? location.last.toString()
-        : '';
-    const fieldLabels = {
-      'branch_name': 'اسم الفرع',
-      'location': 'الموقع / العنوان',
-      'phone': 'رقم الهاتف',
-      'email': 'البريد الإلكتروني',
-      'is_active': 'حالة الفرع',
-    };
-    final label = fieldLabels[field] ?? 'البيانات';
-    final type = error['type'];
-    final context = error['ctx'];
-    if (type == 'missing') return '$label: هذا الحقل مطلوب.';
-    if (type == 'string_too_long' && context is Map) {
-      return '$label: الحد الأقصى ${context['max_length']} حرفًا.';
-    }
-    if (type == 'string_too_short' && context is Map) {
-      return '$label: الحد الأدنى ${context['min_length']} أحرف.';
-    }
-    if (type == 'value_error') {
-      final message = error['msg'];
-      if (message == 'Invalid email address') {
-        return '$label: البريد الإلكتروني غير صحيح.';
-      }
-      return '$label: القيمة غير صالحة.';
-    }
-    final message = error['msg'];
-    return message is String ? '$label: $message' : '';
   }
 }
 

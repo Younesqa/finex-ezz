@@ -1,0 +1,738 @@
+--- a/backend/app/services/cashbox_service.py
++++ b/backend/app/services/cashbox_service.py
+@@ -1,362 +1,98 @@
+-from decimal import Decimal, ROUND_HALF_UP
+-from uuid import UUID
+-
+-from fastapi import HTTPException
+-from sqlalchemy import text
+-from sqlalchemy.orm import Session
+-
+-from app.models.user import User
+-
+-
+-def deposit_owner_capital(
+-    db: Session,
+-    current_user: User,
+-    cashbox_id: int,
+-    amount: Decimal,
+-    idempotency_key: UUID,
+-    notes: str | None = None,
+-):
+-    """
+-    Deposit owner capital into a cashbox.
+-
+-    Debit:  1100 - Cash in Cashboxes
+-    Credit: 3100 - Owner Capital
+-
+-    The service owns the complete database transaction.
+-    """
+-
+-    try:
+-        # 1. Validate authenticated user.
+-        if not current_user.is_active:
+-            raise HTTPException(403, "Inactive user")
+-
+-        user_id = current_user.user_id
+-        branch_id = current_user.branch_id
+-
+-        # 2. Validate amount.
+-        if not amount.is_finite() or amount <= 0:
+-            raise HTTPException(400, "Invalid amount")
+-
+-        if amount != amount.quantize(Decimal("0.01")):
+-            raise HTTPException(
+-                400,
+-                "Amount must have at most 2 decimal places",
+-            )
+-
+-        # 3. Lock requests using the same idempotency key.
+-        db.execute(
+-            text("""
+-                SELECT pg_advisory_xact_lock(
+-                    hashtextextended(CAST(:key AS text), 0)
+-                )
+-            """),
+-            {"key": str(idempotency_key)},
+-        )
+-
+-        # 4. Check previously processed request.
+-        existing = (
+-            db.execute(
+-                text("""
+-        SELECT
+-            ct.cashbox_transaction_id,
+-            ct.cashbox_id,
+-            ct.user_id,
+-            ct.transaction_id,
+-            ct.transaction_type,
+-            cb.currency_id,
+-            ct.amount,
+-            l.journal_entry_id,
+-            je.entry_status
+-        FROM cashbox_transactions ct
+-        JOIN cashboxes cb
+-            ON cb.cashbox_id = ct.cashbox_id
+-        LEFT JOIN cashbox_journal_links l
+-            ON l.cashbox_transaction_id =
+-               ct.cashbox_transaction_id
+-        LEFT JOIN journal_entries je
+-            ON je.entry_id = l.journal_entry_id
+-        WHERE ct.idempotency_key =
+-              CAST(:key AS UUID)
+-    """),
+-                {"key": str(idempotency_key)},
+-            )
+-            .mappings()
+-            .first()
+-        )
+-
+-        if existing:
+-            if (
+-                existing["cashbox_id"] != cashbox_id
+-                or existing["user_id"] != user_id
+-                or existing["transaction_id"] is not None
+-                or existing["transaction_type"] != "deposit"
+-                or Decimal(existing["amount"]) != amount
+-            ):
+-                raise HTTPException(
+-                    409,
+-                    "Idempotency key reused with different data",
+-                )
+-
+-            if (
+-                existing["journal_entry_id"] is None
+-                or existing["entry_status"] != "posted"
+-            ):
+-                raise HTTPException(
+-                    409,
+-                    "Previous deposit has incomplete accounting records",
+-                )
+-
+-            result = {
+-                "cashbox_transaction_id": existing["cashbox_transaction_id"],
+-                "journal_entry_id": existing["journal_entry_id"],
+-                "amount": str(existing["amount"]),
+-                "currency_id": existing["currency_id"],
+-                "status": "already_processed",
+-            }
+-
+-            db.commit()
+-            return result
+-
+-        # 5. Validate cashbox belongs to authenticated user's branch.
+-        cashbox = (
+-            db.execute(
+-                text("""
+-                SELECT cashbox_id, branch_id, currency_id
+-                FROM cashboxes
+-                WHERE cashbox_id = :cashbox_id
+-                  AND branch_id = :branch_id
+-                  AND is_active IS TRUE
+-            """),
+-                {
+-                    "cashbox_id": cashbox_id,
+-                    "branch_id": branch_id,
+-                },
+-            )
+-            .mappings()
+-            .first()
+-        )
+-
+-        if not cashbox:
+-            raise HTTPException(404, "Active cashbox not found")
+-
+-        # 6. Get accounting valuation rate.
+-        rate = db.execute(
+-            text("""
+-                SELECT public.get_accounting_usd_rate(
+-                    :currency_id,
+-                    CURRENT_TIMESTAMP
+-                )
+-            """),
+-            {"currency_id": cashbox["currency_id"]},
+-        ).scalar_one()
+-
+-        rate = Decimal(str(rate))
+-
+-        if not rate.is_finite() or rate <= 0:
+-            raise HTTPException(
+-                400,
+-                "Invalid accounting valuation rate",
+-            )
+-
+-        amount_usd = (amount * rate).quantize(
+-            Decimal("0.01"),
+-            rounding=ROUND_HALF_UP,
+-        )
+-
+-        if amount_usd <= 0:
+-            raise HTTPException(
+-                400,
+-                "Amount is too small for USD accounting valuation",
+-            )
+-
+-        # 7. Verify required accounting accounts.
+-        accounts = db.execute(text("""
+-                SELECT account_id, account_code
+-                FROM accounts
+-                WHERE account_code IN ('1100', '3100')
+-                  AND is_active IS TRUE
+-            """)).mappings().all()
+-
+-        account_ids = {row["account_code"]: row["account_id"] for row in accounts}
+-
+-        if "1100" not in account_ids or "3100" not in account_ids:
+-            raise HTTPException(
+-                500,
+-                "Required accounting accounts are unavailable",
+-            )
+-
+-        # 8. Create draft journal entry.
+-        journal_id = db.execute(
+-            text("""
+-                INSERT INTO journal_entries (
+-                    entry_number,
+-                    branch_id,
+-                    transaction_id,
+-                    created_by,
+-                    description,
+-                    entry_status
+-                )
+-                VALUES (
+-                    :entry_number,
+-                    :branch_id,
+-                    NULL,
+-                    :created_by,
+-                    :description,
+-                    'draft'
+-                )
+-                RETURNING entry_id
+-            """),
+-            {
+-                "entry_number": f"CBX-{idempotency_key.hex.upper()}",
+-                "branch_id": branch_id,
+-                "created_by": user_id,
+-                "description": "Owner capital deposited into cashbox",
+-            },
+-        ).scalar_one()
+-
+-        # 9. Debit: Cash in Cashboxes (1100).
+-        db.execute(
+-            text("""
+-                INSERT INTO journal_entry_lines (
+-                    entry_id,
+-                    account_id,
+-                    currency_id,
+-                    debit,
+-                    credit,
+-                    exchange_rate,
+-                    description,
+-                    debit_usd,
+-                    credit_usd
+-                )
+-                VALUES (
+-                    :entry_id,
+-                    :account_id,
+-                    :currency_id,
+-                    :amount,
+-                    0,
+-                    :rate,
+-                    :description,
+-                    :amount_usd,
+-                    0
+-                )
+-            """),
+-            {
+-                "entry_id": journal_id,
+-                "account_id": account_ids["1100"],
+-                "currency_id": cashbox["currency_id"],
+-                "amount": amount,
+-                "rate": rate,
+-                "description": "Cashbox deposit",
+-                "amount_usd": amount_usd,
+-            },
+-        )
+-
+-        # 10. Credit: Owner Capital (3100).
+-        db.execute(
+-            text("""
+-                INSERT INTO journal_entry_lines (
+-                    entry_id,
+-                    account_id,
+-                    currency_id,
+-                    debit,
+-                    credit,
+-                    exchange_rate,
+-                    description,
+-                    debit_usd,
+-                    credit_usd
+-                )
+-                VALUES (
+-                    :entry_id,
+-                    :account_id,
+-                    :currency_id,
+-                    0,
+-                    :amount,
+-                    :rate,
+-                    :description,
+-                    0,
+-                    :amount_usd
+-                )
+-            """),
+-            {
+-                "entry_id": journal_id,
+-                "account_id": account_ids["3100"],
+-                "currency_id": cashbox["currency_id"],
+-                "amount": amount,
+-                "rate": rate,
+-                "description": "Owner capital",
+-                "amount_usd": amount_usd,
+-            },
+-        )
+-
+-        # 11. Record cashbox movement using existing DB function.
+-        movement_id = db.execute(
+-            text("""
+-                SELECT public.record_cashbox_movement(
+-                    :cashbox_id,
+-                    :user_id,
+-                    'deposit',
+-                    :amount,
+-                    NULL,
+-                    CAST(:idempotency_key AS UUID),
+-                    :notes
+-                )
+-            """),
+-            {
+-                "cashbox_id": cashbox_id,
+-                "user_id": user_id,
+-                "amount": amount,
+-                "idempotency_key": str(idempotency_key),
+-                "notes": notes,
+-            },
+-        ).scalar_one()
+-
+-        # 12. Link movement to journal.
+-        db.execute(
+-            text("""
+-                INSERT INTO cashbox_journal_links (
+-                    cashbox_transaction_id,
+-                    journal_entry_id
+-                )
+-                VALUES (:movement_id, :journal_id)
+-            """),
+-            {
+-                "movement_id": movement_id,
+-                "journal_id": journal_id,
+-            },
+-        )
+-
+-        # 13. Post journal.
+-        result = db.execute(
+-            text("""
+-                UPDATE journal_entries
+-                SET entry_status = 'posted'
+-                WHERE entry_id = :journal_id
+-                  AND entry_status = 'draft'
+-            """),
+-            {"journal_id": journal_id},
+-        )
+-
+-        if result.rowcount != 1:
+-            raise HTTPException(
+-                409,
+-                "Could not post accounting journal",
+-            )
+-
+-        # 14. Commit everything atomically.
+-        db.commit()
+-
+-        return {
+-            "cashbox_transaction_id": movement_id,
+-            "journal_entry_id": journal_id,
+-            "amount": str(amount),
+-            "currency_id": cashbox["currency_id"],
+-            "status": "posted",
+-        }
+-
+-    except HTTPException:
+-        db.rollback()
+-        raise
+-
+-    except Exception:
+-        db.rollback()
+-        raise
++from decimal import Decimal
++from uuid import UUID
++
++from fastapi import HTTPException
++from sqlalchemy import text
++from sqlalchemy.exc import DBAPIError
++from sqlalchemy.orm import Session
++
++from app.models.user import User
++
++
++def deposit_owner_capital(
++    db: Session,
++    current_user: User,
++    cashbox_id: int,
++    amount: Decimal,
++    idempotency_key: UUID,
++    notes: str | None = None,
++):
++    """
++    Deposit owner capital into a cashbox.
++
++    Debit:  1100 - Cash in Cashboxes
++    Credit: 3100 - Owner Capital
++
++    The service owns the complete database transaction.
++    """
++
++    try:
++        # 1. Validate authenticated user.
++        if not current_user.is_active:
++            raise HTTPException(403, "Inactive user")
++
++        user_id = current_user.user_id
++
++        # 2. Validate amount.
++        if not amount.is_finite() or amount <= 0:
++            raise HTTPException(400, "Invalid amount")
++
++        if amount != amount.quantize(Decimal("0.01")):
++            raise HTTPException(
++                400,
++                "Amount must have at most 2 decimal places",
++            )
++
++        # 3. The database function locks the key, replays or posts the deposit.
++        row = (
++            db.execute(
++                text("""
++                    SELECT o_movement_id, o_entry_id, o_currency_id, o_already_processed
++                    FROM public.finex_api_deposit_owner_capital(
++                        :user_id,
++                        :cashbox_id,
++                        :amount,
++                        CAST(:idempotency_key AS UUID),
++                        :notes
++                    )
++                """),
++                {
++                    "user_id": user_id,
++                    "cashbox_id": cashbox_id,
++                    "amount": amount,
++                    "idempotency_key": str(idempotency_key),
++                    "notes": notes,
++                },
++            )
++            .mappings()
++            .one()
++        )
++
++        db.commit()
++
++        return {
++            "cashbox_transaction_id": row["o_movement_id"],
++            "journal_entry_id": row["o_entry_id"],
++            "amount": str(amount),
++            "currency_id": row["o_currency_id"],
++            "status": "already_processed" if row["o_already_processed"] else "posted",
++        }
++
++    except DBAPIError as error:
++        db.rollback()
++        sqlstate = getattr(error.orig, "sqlstate", None) or ""
++        if sqlstate == "42501":
++            raise HTTPException(403, "Not authorized to deposit owner capital") from error
++        if sqlstate.startswith("FX"):
++            raise HTTPException(
++                int(sqlstate[2:]), error.orig.diag.message_primary
++            ) from error
++        raise
++
++    except HTTPException:
++        db.rollback()
++        raise
++
++    except Exception:
++        db.rollback()
++        raise
+--- a/backend/tests/test_cashbox_service.py
++++ b/backend/tests/test_cashbox_service.py
+@@ -5,6 +5,7 @@
+ from unittest.mock import Mock
+ 
+ from fastapi import HTTPException
++from sqlalchemy.exc import DBAPIError
+ 
+ from app.services.cashbox_service import deposit_owner_capital
+ 
+@@ -64,67 +65,49 @@
+         self.db.execute.assert_not_called()
+         self.db.rollback.assert_called_once()
+ 
+-    def test_duplicate_idempotency_key_returns_existing_deposit(self):
+-        existing = {
+-            "cashbox_transaction_id": 55,
+-            "cashbox_id": self.cashbox_id,
+-            "currency_id": 1,
+-            "user_id": self.user.user_id,
+-            "transaction_id": None,
+-            "transaction_type": "deposit",
+-            "amount": Decimal("100.00"),
+-            "journal_entry_id": 77,
+-            "entry_status": "posted",
+-        }
+-
+-        self.db.execute.return_value.mappings.return_value.first.return_value = existing
+-
+-        result = deposit_owner_capital(
++    def deposit(self, amount=None):
++        return deposit_owner_capital(
+             db=self.db,
+             current_user=self.user,
+             cashbox_id=self.cashbox_id,
+-            amount=self.amount,
++            amount=amount or self.amount,
+             idempotency_key=self.key,
+         )
+ 
+-        self.assertEqual(result["cashbox_transaction_id"], 55)
+-        self.assertEqual(result["journal_entry_id"], 77)
+-        self.assertEqual(result["amount"], "100.00")
+-        self.assertEqual(result["currency_id"], 1)
+-        self.assertEqual(result["status"], "already_processed")
+-
+-        # Only advisory lock and duplicate lookup should execute.
+-        self.assertEqual(self.db.execute.call_count, 2)
+-        self.db.commit.assert_called_once()
+-        self.db.rollback.assert_not_called()
+-
+-    def test_duplicate_key_with_different_amount_returns_conflict(self):
+-        existing = {
+-            "cashbox_transaction_id": 55,
+-            "cashbox_id": self.cashbox_id,
+-            "currency_id": 1,
+-            "user_id": self.user.user_id,
+-            "transaction_id": None,
+-            "transaction_type": "deposit",
+-            "amount": Decimal("100.00"),
+-            "journal_entry_id": 77,
+-            "entry_status": "posted",
+-        }
+-
+-        self.db.execute.return_value.mappings.return_value.first.return_value = existing
+-
+-        with self.assertRaises(HTTPException) as ctx:
+-            deposit_owner_capital(
+-                db=self.db,
+-                current_user=self.user,
+-                cashbox_id=self.cashbox_id,
+-                amount=Decimal("200.00"),
+-                idempotency_key=self.key,
+-            )
+-
+-        self.assertEqual(ctx.exception.status_code, 409)
+-        self.db.commit.assert_not_called()
+-        self.db.rollback.assert_called_once()
++    def test_returns_function_result_as_posted_or_replayed(self):
++        for replayed, status in ((False, "posted"), (True, "already_processed")):
++            with self.subTest(status=status):
++                self.db.reset_mock()
++                self.db.execute.return_value.mappings.return_value.one.return_value = {
++                    "o_movement_id": 55,
++                    "o_entry_id": 77,
++                    "o_currency_id": 1,
++                    "o_already_processed": replayed,
++                }
++                self.assertEqual(self.deposit(), {
++                    "cashbox_transaction_id": 55,
++                    "journal_entry_id": 77,
++                    "amount": "100.00",
++                    "currency_id": 1,
++                    "status": status,
++                })
++                self.db.execute.assert_called_once()
++                self.db.commit.assert_called_once()
++                self.db.rollback.assert_not_called()
++
++    def test_database_errors_become_http_errors(self):
++        for sqlstate, status in (("FX404", 404), ("FX409", 409), ("42501", 403)):
++            with self.subTest(sqlstate=sqlstate):
++                self.db.reset_mock()
++                original = Exception("refused")
++                original.sqlstate = sqlstate
++                original.diag = SimpleNamespace(message_primary="refused")
++                self.db.execute.side_effect = DBAPIError("SELECT", {}, original)
++                with self.assertRaises(HTTPException) as ctx:
++                    self.deposit()
++                self.assertEqual(ctx.exception.status_code, status)
++                self.db.commit.assert_not_called()
++                self.db.rollback.assert_called_once()
+ 
+     def test_database_error_triggers_rollback(self):
+         self.db.execute.side_effect = RuntimeError("Simulated database failure")
+@@ -142,79 +125,5 @@
+         self.db.commit.assert_not_called()
+ 
+ 
+-    def test_successful_deposit_executes_accounting_in_correct_order(self):
+-        advisory_result = Mock()
+-
+-        existing_result = Mock()
+-        existing_result.mappings.return_value.first.return_value = None
+-
+-        cashbox_result = Mock()
+-        cashbox_result.mappings.return_value.first.return_value = {
+-            "cashbox_id": self.cashbox_id,
+-            "branch_id": self.user.branch_id,
+-            "currency_id": 1,
+-        }
+-
+-        rate_result = Mock()
+-        rate_result.scalar_one.return_value = Decimal("1.0")
+-
+-        accounts_result = Mock()
+-        accounts_result.mappings.return_value.all.return_value = [
+-            {"account_id": 6, "account_code": "1100"},
+-            {"account_id": 9, "account_code": "3100"},
+-        ]
+-
+-        journal_result = Mock()
+-        journal_result.scalar_one.return_value = 900
+-
+-        movement_result = Mock()
+-        movement_result.scalar_one.return_value = 901
+-
+-        update_result = Mock()
+-        update_result.rowcount = 1
+-
+-        self.db.execute.side_effect = [
+-            advisory_result,
+-            existing_result,
+-            cashbox_result,
+-            rate_result,
+-            accounts_result,
+-            journal_result,
+-            Mock(),
+-            Mock(),
+-            movement_result,
+-            Mock(),
+-            update_result,
+-        ]
+-
+-        result = deposit_owner_capital(
+-            db=self.db,
+-            current_user=self.user,
+-            cashbox_id=self.cashbox_id,
+-            amount=self.amount,
+-            idempotency_key=self.key,
+-        )
+-
+-        self.assertEqual(result["cashbox_transaction_id"], 901)
+-        self.assertEqual(result["journal_entry_id"], 900)
+-        self.assertEqual(result["amount"], "100.00")
+-        self.assertEqual(result["currency_id"], 1)
+-        self.assertEqual(result["status"], "posted")
+-
+-        calls = self.db.execute.call_args_list
+-        sql_statements = [str(call.args[0]) for call in calls]
+-
+-        self.assertIn("INSERT INTO journal_entries", sql_statements[5])
+-        self.assertIn("INSERT INTO journal_entry_lines", sql_statements[6])
+-        self.assertIn("INSERT INTO journal_entry_lines", sql_statements[7])
+-        self.assertIn("record_cashbox_movement", sql_statements[8])
+-        self.assertIn("INSERT INTO cashbox_journal_links", sql_statements[9])
+-        self.assertIn("UPDATE journal_entries", sql_statements[10])
+-
+-        self.db.commit.assert_called_once()
+-        self.db.rollback.assert_not_called()
+-
+-
+-
+ if __name__ == "__main__":
+     unittest.main()
+--- /dev/null
++++ b/backend/tests/test_owner_capital_deposit_postgres.py
+@@ -0,0 +1,77 @@
++"""PostgreSQL tests for finex_api_deposit_owner_capital (revision e5b9c1f04a37).
++
++Uses the database settings described in test_transfer_idempotency_postgres.
++"""
++
++from concurrent.futures import ThreadPoolExecutor
++from decimal import Decimal
++from uuid import uuid4
++
++import pytest
++from fastapi import HTTPException
++
++from app.services.cashbox_service import deposit_owner_capital
++from test_journal_integrity_postgres import money  # noqa: F401
++from test_transfer_idempotency_postgres import (  # noqa: F401
++    OPENING_BALANCE,
++    app_engine,
++    engine,
++    env,
++    pytestmark,
++)
++
++
++def deposit(env, *, user=None, box=None, amount="10.00", key=None):  # noqa: F811
++    with env.Session() as db:
++        return deposit_owner_capital(
++            db, user or env.sender, box or env.sender.cashbox_id, Decimal(amount),
++            key or uuid4(), "note",
++        )
++
++
++def test_concurrent_deposits_with_one_key_post_once(money):  # noqa: F811
++    key = uuid4()
++    with ThreadPoolExecutor(5) as pool:
++        results = list(pool.map(lambda _: deposit(money, key=key), range(5)))
++    assert sorted(r["status"] for r in results) == ["already_processed"] * 4 + ["posted"]
++    assert len({(r["cashbox_transaction_id"], r["journal_entry_id"]) for r in results}) == 1
++    assert money.balance(money.sender) == OPENING_BALANCE + 10
++
++
++@pytest.mark.parametrize("change", ["amount", "box", "user"])
++def test_key_reuse_with_different_data_conflicts(money, change):  # noqa: F811
++    key = uuid4()
++    deposit(money, key=key)
++    other = {
++        "amount": {"amount": "11.00"},
++        "box": {"box": money.sender.boxes["ILS"]},
++        "user": {"user": money.receiver, "box": money.receiver.cashbox_id},
++    }[change]
++    with pytest.raises(HTTPException) as error:
++        deposit(money, key=key, **other)
++    assert error.value.status_code == 409
++
++
++def test_cashbox_of_another_branch_is_not_found(money):  # noqa: F811
++    with pytest.raises(HTTPException) as error:
++        deposit(money, box=money.receiver.cashbox_id)
++    assert error.value.status_code == 404
++
++
++def test_database_checks_the_actor_itself(money):  # noqa: F811
++    """The function refuses even if the API permission check were skipped."""
++    user_id = money.sender.user_id
++    money.execute("UPDATE users SET role = 'employee' WHERE user_id = :u RETURNING 1", u=user_id)
++    with pytest.raises(HTTPException) as error:
++        deposit(money)
++    assert error.value.status_code == 403
++
++    money.execute(
++        "UPDATE users SET can_manage_cashboxes = true WHERE user_id = :u RETURNING 1", u=user_id
++    )
++    assert deposit(money)["status"] == "posted"
++
++    money.execute("UPDATE users SET is_active = false WHERE user_id = :u RETURNING 1", u=user_id)
++    with pytest.raises(HTTPException) as error:
++        deposit(money)
++    assert error.value.status_code == 403

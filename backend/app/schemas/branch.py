@@ -3,6 +3,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.phone import MobileOrLandlinePhone
+
 
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -10,13 +12,13 @@ _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 class BranchCreate(BaseModel):
     branch_name: str = Field(min_length=1, max_length=100)
     location: str = Field(min_length=1, max_length=255)
-    phone: str = Field(min_length=1, max_length=20)
+    phone: MobileOrLandlinePhone
     email: str | None = Field(default=None, max_length=254)
     is_active: bool = True
 
     model_config = ConfigDict(extra="forbid")
 
-    @field_validator("branch_name", "location", "phone")
+    @field_validator("branch_name", "location")
     @classmethod
     def trim_required_text(cls, value: str) -> str:
         value = value.strip()
@@ -38,12 +40,12 @@ class BranchCreate(BaseModel):
 class BranchUpdate(BaseModel):
     branch_name: str | None = Field(default=None, min_length=1, max_length=100)
     location: str | None = Field(default=None, min_length=1, max_length=255)
-    phone: str | None = Field(default=None, min_length=1, max_length=20)
+    phone: MobileOrLandlinePhone | None = None
     email: str | None = Field(default=None, max_length=254)
 
     model_config = ConfigDict(extra="forbid")
 
-    @field_validator("branch_name", "location", "phone")
+    @field_validator("branch_name", "location")
     @classmethod
     def trim_optional_text(cls, value: str | None) -> str | None:
         if value is None:

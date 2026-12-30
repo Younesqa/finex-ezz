@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_theme.dart';
+import 'cashbox_balances_screen.dart';
+import 'cashbox_statement_screen.dart';
+import 'cashboxes_screen.dart';
 import 'session_context.dart';
 import 'services/branch_service.dart';
-import 'services/user_service.dart';
-
-const _navy = Color(0xFF001329);
-const _gold = Color(0xFFFFB900);
+import 'services/api_errors.dart';
 
 class VaultCashboxesScreen extends StatelessWidget {
   const VaultCashboxesScreen({super.key});
@@ -15,7 +16,7 @@ class VaultCashboxesScreen extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text('الخزنة والصناديق'),
-      backgroundColor: _navy,
+      backgroundColor: context.colors.bar,
       foregroundColor: Colors.white,
     ),
     body: ListView(
@@ -24,7 +25,7 @@ class VaultCashboxesScreen extends StatelessWidget {
         const _SessionCard(),
         const SizedBox(height: 12),
         const _Notice(
-          'هذه الواجهات جاهزة للتجربة. لا توجد أرصدة أو حركات حقيقية حتى ربط Backend. لا يمكن تنفيذ حركة مالية فعلية من هذه الشاشة.',
+          'أرصدة الصناديق وكشوف حركتها حقيقية من الخادم. واجهات الخزنة الداخلية للمعاينة فقط ولم تُربط بعد.',
         ),
         const SizedBox(height: 12),
         _item(
@@ -41,21 +42,28 @@ class VaultCashboxesScreen extends StatelessWidget {
         ),
         _item(
           context,
-          'أرصدة الخزنة والصناديق',
+          'أرصدة صندوقي',
           Icons.account_balance_wallet_outlined,
-          const _BalancesScreen(),
+          const CashboxBalancesScreen(),
         ),
+        if (FinExSession.isManager)
+          _item(
+            context,
+            'صناديق موظفي الفرع',
+            Icons.groups_outlined,
+            const CashboxesScreen(),
+          ),
         _item(
           context,
-          'كشف حساب الصندوق حسب العملة',
+          'كشف حركة صندوقي حسب العملة',
           Icons.receipt_long_outlined,
-          const _StatementScreen(kind: 'cashbox'),
+          const CashboxStatementScreen(),
         ),
         _item(
           context,
           'كشف حساب الخزنة الداخلية',
           Icons.account_balance_outlined,
-          const _StatementScreen(kind: 'vault'),
+          const _VaultStatementScreen(),
         ),
       ],
     ),
@@ -68,7 +76,7 @@ class VaultCashboxesScreen extends StatelessWidget {
     Widget screen,
   ) => Card(
     child: ListTile(
-      leading: Icon(icon, color: _navy),
+      leading: Icon(icon, color: context.colors.ink),
       title: Text(label, textDirection: TextDirection.rtl),
       trailing: const Icon(Icons.chevron_right),
       onTap: () =>
@@ -84,13 +92,13 @@ class _Notice extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(13),
     decoration: BoxDecoration(
-      color: const Color(0xFFFFF3D8),
+      color: context.colors.notice,
       borderRadius: BorderRadius.circular(12),
     ),
     child: Text(
       message,
       textDirection: TextDirection.rtl,
-      style: const TextStyle(color: Color(0xFF785000)),
+      style: TextStyle(color: context.colors.onNotice),
     ),
   );
 }
@@ -104,10 +112,10 @@ class _SessionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
+          Text(
             'بيانات الجلسة',
             textDirection: TextDirection.rtl,
-            style: TextStyle(fontWeight: FontWeight.bold, color: _navy),
+            style: TextStyle(fontWeight: FontWeight.bold, color: context.colors.ink),
           ),
           const SizedBox(height: 8),
           Text(
@@ -116,10 +124,6 @@ class _SessionCard extends StatelessWidget {
           ),
           Text(
             'الفرع: ${FinExSession.hasVerifiedBranch ? (FinExSession.branchName ?? FinExSession.branchId!) : 'لم يُحدد من الخادم'}',
-            textDirection: TextDirection.rtl,
-          ),
-          Text(
-            'الصندوق: ${FinExSession.hasActiveCashbox ? (FinExSession.cashboxName ?? FinExSession.cashboxId!) : 'لا يوجد صندوق موثّق نشط'}',
             textDirection: TextDirection.rtl,
           ),
         ],
@@ -149,7 +153,7 @@ class _VaultMovementScreenState extends State<_VaultMovementScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      backgroundColor: _navy,
+      backgroundColor: context.colors.bar,
       foregroundColor: Colors.white,
       title: Text(
         widget.fromVault ? 'إضافة مبالغ من الخزنة' : 'إعادة مبالغ إلى الخزنة',
@@ -221,70 +225,32 @@ class _VaultMovementScreenState extends State<_VaultMovementScreen> {
   );
 }
 
-class _BalancesScreen extends StatelessWidget {
-  const _BalancesScreen();
+class _VaultStatementScreen extends StatefulWidget {
+  const _VaultStatementScreen();
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('أرصدة الخزنة والصناديق'),
-      backgroundColor: _navy,
-      foregroundColor: Colors.white,
-    ),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        _SessionCard(),
-        SizedBox(height: 12),
-        _Notice(
-          'الأرصدة الحقيقية لكل عملة يجب أن تأتي من PostgreSQL عبر Backend مع تطبيق صلاحيات الاطلاع على الخزنة. لا يتم عرض أرقام افتراضية.',
-        ),
-        SizedBox(height: 24),
-        Center(child: Text('لا توجد أرصدة محمّلة من الخادم')),
-      ],
-    ),
-  );
+  State<_VaultStatementScreen> createState() => _VaultStatementScreenState();
 }
 
-class _StatementScreen extends StatefulWidget {
-  final String kind;
-  const _StatementScreen({required this.kind});
-  @override
-  State<_StatementScreen> createState() => _StatementScreenState();
-}
-
-class _StatementScreenState extends State<_StatementScreen> {
+class _VaultStatementScreenState extends State<_VaultStatementScreen> {
   String currency = 'ALL';
-  int? branchId, employeeId;
+  int? branchId;
   DateTime from = DateTime(DateTime.now().year, DateTime.now().month, 1);
   DateTime to = DateTime.now();
   bool searched = false;
   String? _branchLoadError;
-  String? _employeeLoadError;
-  String get title =>
-      widget.kind == 'vault' ? 'كشف حساب الخزنة الداخلية' : 'كشف حساب الصندوق';
   String dateText(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   @override
   void initState() {
     super.initState();
     _loadBranches();
-    _loadEmployees();
   }
 
   Future<void> _loadBranches() async {
     try {
       await BranchDirectory.refresh(force: true);
     } catch (error) {
-      if (mounted) setState(() => _branchLoadError = error.toString());
-    }
-  }
-
-  Future<void> _loadEmployees() async {
-    try {
-      await UserDirectory.refresh();
-      if (mounted) setState(() => _employeeLoadError = null);
-    } catch (error) {
-      if (mounted) setState(() => _employeeLoadError = error.toString());
+      if (mounted) setState(() => _branchLoadError = errorMessage(error));
     }
   }
 
@@ -310,8 +276,8 @@ class _StatementScreenState extends State<_StatementScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(title),
-      backgroundColor: _navy,
+      title: const Text('كشف حساب الخزنة الداخلية'),
+      backgroundColor: context.colors.bar,
       foregroundColor: Colors.white,
     ),
     body: ListView(
@@ -326,8 +292,6 @@ class _StatementScreenState extends State<_StatementScreen> {
         if (FinExSession.isManager) ...[
           if (_branchLoadError != null)
             _Notice('تعذر تحميل الفروع: $_branchLoadError'),
-          if (_employeeLoadError != null)
-            _Notice('تعذر تحميل الموظفين: $_employeeLoadError'),
           const SizedBox(height: 12),
           ValueListenableBuilder<List<BranchRecord>>(
             valueListenable: BranchDirectory.records,
@@ -349,44 +313,14 @@ class _StatementScreenState extends State<_StatementScreen> {
                   .toList(),
               onChanged: (v) => setState(() {
                 branchId = v;
-                employeeId = null;
                 searched = false;
               }),
             ),
           ),
-          if (widget.kind == 'cashbox') ...[
-            const SizedBox(height: 12),
-            DropdownButtonFormField<int>(
-              key: ValueKey(branchId),
-              initialValue: employeeId,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'صندوق الموظف',
-                border: OutlineInputBorder(),
-              ),
-              items: UserDirectory.records.value
-                  .where((employee) => employee.branchId == branchId)
-                  .map(
-                    (employee) => DropdownMenuItem(
-                      value: employee.id,
-                      child: Text(employee.fullNameArabic),
-                    ),
-                  )
-                  .toList(),
-              onChanged: branchId == null
-                  ? null
-                  : (v) => setState(() {
-                      employeeId = v;
-                      searched = false;
-                    }),
-            ),
-          ],
           const SizedBox(height: 12),
         ] else ...[
-          Text(
-            widget.kind == 'cashbox'
-                ? 'نطاق الكشف: صندوقي فقط'
-                : 'نطاق الكشف: خزنة فرعي فقط',
+          const Text(
+            'نطاق الكشف: خزنة فرعي فقط',
             textDirection: TextDirection.rtl,
           ),
           const SizedBox(height: 12),
@@ -433,25 +367,22 @@ class _StatementScreenState extends State<_StatementScreen> {
         const SizedBox(height: 12),
         FilledButton.icon(
           style: FilledButton.styleFrom(
-            backgroundColor: _gold,
-            foregroundColor: _navy,
+            backgroundColor: AppColors.gold,
+            foregroundColor: AppColors.onGold,
           ),
           onPressed:
-              from.isAfter(to) ||
-                  (FinExSession.isManager &&
-                      (branchId == null ||
-                          (widget.kind == 'cashbox' && employeeId == null)))
+              from.isAfter(to) || (FinExSession.isManager && branchId == null)
               ? null
               : () => setState(() => searched = true),
           icon: const Icon(Icons.search),
           label: const Text('عرض كشف الحساب'),
         ),
         if (from.isAfter(to))
-          const Padding(
+          Padding(
             padding: EdgeInsets.all(8),
             child: Text(
               'تاريخ البداية يجب ألا يتجاوز تاريخ النهاية',
-              style: TextStyle(color: Colors.red),
+              style: TextStyle(color: context.colors.danger),
             ),
           ),
         const SizedBox(height: 20),

@@ -37,8 +37,12 @@ available.
 ## Customer endpoints
 
 The API is available under `/api/customers` (and the earlier root
-`/customers` path is retained for compatibility). Customer listing and
-statements are branch-scoped for employees. Viewing customer records, managing
+`/customers` path is retained for compatibility). Every customer belongs to one
+branch, and only the managers and employees of that branch can reach it: for all
+others it does not exist (404). One person may be registered in several branches;
+a document is unique within a branch. PostgreSQL enforces the
+branch rule itself (row-level security) and writes the audit events of customers and
+beneficiaries. Viewing customer records, managing
 customer records, viewing documents, and viewing financial statements use
 separate permissions.
 

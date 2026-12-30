@@ -1,5 +1,6 @@
 ﻿from datetime import datetime
 from decimal import Decimal
+from uuid import UUID
 
 from sqlalchemy import (
     DateTime,
@@ -9,6 +10,7 @@ from sqlalchemy import (
     Index,
     Numeric,
     String,
+    Uuid,
     func,
     text,
 )
@@ -98,4 +100,10 @@ class TransferDetail(Base):
         DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
+    )
+
+    idempotency_key: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=True,
+        unique=True,
     )

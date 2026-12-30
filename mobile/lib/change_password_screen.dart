@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
 import 'dashboards/employee_dashboard.dart';
 import 'dashboards/manager_dashboard.dart';
 import 'login.dart';
@@ -10,40 +11,62 @@ import 'services/api_config.dart';
 import 'services/auth_service.dart';
 import 'session_context.dart';
 
-String _passwordChangeErrorMessage(dynamic decoded) {
-  final detail = decoded is Map ? decoded['detail'] : null;
-  if (detail is String) return detail;
-  if (detail is List) {
-    for (final item in detail) {
-      if (item is! Map) continue;
-      final location = item['loc'];
-      final field = location is List && location.isNotEmpty
-          ? location.last
-          : null;
-      final type = item['type'];
-      if (field == 'current_password') {
-        if (type == 'missing' || type == 'string_too_short') {
-          return 'أدخل كلمة المرور المؤقتة أو الحالية.';
-        }
-        if (type == 'string_too_long') {
-          return 'كلمة المرور الحالية تتجاوز الحد المسموح.';
-        }
-      }
-      if (field == 'new_password') {
-        if (type == 'missing' || type == 'string_too_short') {
-          return 'كلمة المرور الجديدة يجب ألا تقل عن 12 خانة.';
-        }
-        if (type == 'string_too_long') {
-          return 'كلمة المرور الجديدة تتجاوز الحد المسموح.';
-        }
-      }
-      final message = item['msg'];
-      if (message is String && message.trim().isNotEmpty) {
-        return 'بيانات تغيير كلمة المرور غير صالحة: ${message.trim()}';
-      }
+/// The Arabic reason for a refused password change. Never shows the server's
+/// own text or raw JSON: it may be technical, English or unexpected.
+@visibleForTesting
+String passwordChangeErrorMessage(int statusCode, String? body) {
+  Object? detail;
+  try {
+    final decoded = body == null || body.isEmpty ? null : jsonDecode(body);
+    detail = decoded is Map ? decoded['detail'] : null;
+  } on FormatException {
+    detail = null;
+  }
+  if (statusCode == 422) return _validationMessage(detail);
+  if (statusCode >= 500) {
+    return 'حدث خطأ في الخادم، ولم تتغير كلمة المرور. أعد المحاولة لاحقاً.';
+  }
+  return switch ((statusCode, detail)) {
+    (400, 'Current password is incorrect') => 'كلمة المرور المؤقتة غير صحيحة.',
+    (409, _) =>
+      'لا يوجد تغيير كلمة مرور مطلوب لهذا الحساب. سجّل الدخول من جديد.',
+    (429, _) =>
+      'محاولات كثيرة لتغيير كلمة المرور. انتظر 15 دقيقة ثم أعد المحاولة.',
+    _ => 'تعذر تغيير كلمة المرور (رمز $statusCode). أعد المحاولة.',
+  };
+}
+
+const _fallbackValidation =
+    'رفض الخادم بيانات تغيير كلمة المرور. تحقق من الحقول وأعد المحاولة.';
+
+String _validationMessage(Object? detail) {
+  if (detail == 'New password must differ from the temporary password') {
+    return 'يجب أن تختلف كلمة المرور الجديدة عن المؤقتة.';
+  }
+  if (detail is! List) return _fallbackValidation;
+  for (final item in detail) {
+    if (item is! Map) continue;
+    final location = item['loc'];
+    final field = location is List && location.isNotEmpty
+        ? location.last
+        : null;
+    final type = item['type'];
+    if (field == 'current_password') {
+      return type == 'string_too_long'
+          ? 'كلمة المرور الحالية تتجاوز الحد المسموح.'
+          : 'أدخل كلمة المرور المؤقتة أو الحالية.';
+    }
+    if (field == 'new_password') {
+      return type == 'string_too_long'
+          ? 'كلمة المرور الجديدة تتجاوز الحد المسموح (128 خانة).'
+          : 'كلمة المرور الجديدة يجب ألا تقل عن 12 خانة.';
+    }
+    if (field == 'body') {
+      return 'لم يصل الطلب إلى الخادم بصيغة صحيحة. أعد المحاولة، '
+          'وإن تكرر ذلك فأبلغ الدعم الفني.';
     }
   }
-  return 'تعذر التحقق من بيانات تغيير كلمة المرور.';
+  return _fallbackValidation;
 }
 
 class ChangePasswordScreen extends StatefulWidget {
@@ -58,8 +81,6 @@ class ChangePasswordScreen extends StatefulWidget {
 }
 
 class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
-  static const Color _navy = Color(0xFF001226);
-  static const Color _gold = Color(0xFFFFB900);
 
   final _formKey = GlobalKey<FormState>();
   final _currentPassword = TextEditingController();
@@ -100,8 +121,14 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
         }),
       );
       if (response.statusCode != 200) {
-        final decoded = jsonDecode(response.body);
-        throw Exception(_passwordChangeErrorMessage(decoded));
+        if (!mounted) return;
+        setState(
+          () => _error = passwordChangeErrorMessage(
+            response.statusCode,
+            response.body,
+          ),
+        );
+        return;
       }
 
       if (!mounted) return;
@@ -116,18 +143,21 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
       );
     } on ApiClientException catch (error) {
       if (!mounted) return;
-      setState(() => _error = 'انتهت الجلسة أو تعذر الاتصال. ${error.message}');
-    } on FormatException {
-      if (!mounted) return;
-      setState(() => _error = 'استجابة غير صالحة من الخادم.');
-    } on Exception catch (error) {
-      if (!mounted) return;
-      final details = error.toString().replaceFirst('Exception: ', '');
-      setState(() {
-        _error = details.contains('Current password is incorrect')
-            ? 'كلمة المرور المؤقتة غير صحيحة.'
-            : details;
-      });
+      setState(
+        () => _error = switch (error) {
+          ValidationError(:final responseBody) => passwordChangeErrorMessage(
+            422,
+            responseBody,
+          ),
+          SessionExpired() || Unauthorized() =>
+            'انتهت الجلسة. سجّل الدخول من جديد ثم غيّر كلمة المرور.',
+          Forbidden() => 'ليست لديك صلاحية لتنفيذ هذه العملية.',
+          TimeoutError() =>
+            'انتهت مهلة انتظار الخادم. تحقق من الاتصال وأعد المحاولة.',
+          NetworkError() =>
+            'تعذر الاتصال بالخادم. تحقق من الشبكة وأعد المحاولة.',
+        },
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -158,10 +188,10 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: _navy,
+    backgroundColor: context.colors.brand,
     appBar: AppBar(
       title: const Text('تغيير كلمة المرور'),
-      backgroundColor: _navy,
+      backgroundColor: context.colors.brand,
       foregroundColor: Colors.white,
       actions: [
         TextButton(
@@ -184,7 +214,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Icon(Icons.lock_reset, color: _gold, size: 56),
+                  const Icon(Icons.lock_reset, color: AppColors.gold, size: 56),
                   const SizedBox(height: 16),
                   const Text(
                     'يلزم تعيين كلمة مرور جديدة قبل استخدام النظام.',
@@ -222,15 +252,15 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                       _error!,
                       textAlign: TextAlign.center,
                       textDirection: TextDirection.rtl,
-                      style: const TextStyle(color: Colors.redAccent),
+                      style: TextStyle(color: AppColors.onBrandDanger),
                     ),
                   ],
                   const SizedBox(height: 20),
                   FilledButton(
                     onPressed: _busy ? null : _submit,
                     style: FilledButton.styleFrom(
-                      backgroundColor: _gold,
-                      foregroundColor: _navy,
+                      backgroundColor: AppColors.gold,
+                      foregroundColor: AppColors.onGold,
                       padding: const EdgeInsets.symmetric(vertical: 15),
                     ),
                     child: _busy
@@ -269,7 +299,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
       decoration: InputDecoration(
         labelText: label,
         filled: true,
-        fillColor: Colors.white,
+        fillColor: context.colors.field,
         border: const OutlineInputBorder(),
         suffixIcon: IconButton(
           onPressed: () => setState(() => _obscure = !_obscure),

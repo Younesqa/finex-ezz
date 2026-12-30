@@ -1,3 +1,5 @@
+import 'transfer_store.dart';
+
 /// FinEx session context. Only the backend may populate verified branch/cashbox.
 /// Never infer branch or cashbox from the typed username.
 class FinExSession {
@@ -40,5 +42,6 @@ class FinExSession {
     cashboxName = null;
     isManager = false;
     permissions = {};
+    if (issuedTransfers.value.isNotEmpty) issuedTransfers.value = [];
   }
 }

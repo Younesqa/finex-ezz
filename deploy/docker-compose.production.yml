@@ -1,0 +1,95 @@
+# The system on a server: PostgreSQL, the API and Caddy, which gets the HTTPS certificate.
+# docs/production.md has the steps. The development database has its own file and volume.
+#
+#   docker compose -f deploy/docker-compose.production.yml --env-file deploy/site.env up -d
+name: finex-production
+
+services:
+  db:
+    image: postgres:17.11
+    restart: unless-stopped
+    environment:
+      # The same owner as in development, so that a backup can be restored on either side.
+      POSTGRES_USER: postgres
+      POSTGRES_DB: ${FINEX_DATABASE:?}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_owner_password
+    secrets: [db_owner_password]
+    command:
+      - postgres
+      - -c
+      - idle_in_transaction_session_timeout=60s
+      - -c
+      - log_min_duration_statement=2s
+      # Never the values of a slow or failed statement: they are personal data.
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+    ports:
+      # For the owner's tools on this server (migrations, backups). Never on the network.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - finex_production_data:/var/lib/postgresql/data
+    networks: [inside]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: &logs
+      driver: json-file
+      options: { max-size: "20m", max-file: "10" }
+
+  api:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    # Only what the API needs. The password of the owner is not in it.
+    env_file: [api.env]
+    environment:
+      FINEX_ENVIRONMENT: production
+      FINEX_ALLOWED_HOSTS: ${FINEX_DOMAIN:?}
+      # Only the proxy below may say from where a request comes: sign-in limits depend on it.
+      FORWARDED_ALLOW_IPS: 172.30.250.10
+      EMPLOYEE_ID_IMAGE_STORAGE_DIR: /data/employee_id_images
+      CUSTOMER_DOCUMENT_IMAGE_STORAGE_DIR: /data/customer_document_images
+    volumes:
+      - ${FINEX_PICTURES:?}:/data
+    networks: [inside, web]
+    depends_on:
+      db: { condition: service_healthy }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logs
+
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      FINEX_DOMAIN: ${FINEX_DOMAIN:?}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      web: { ipv4_address: 172.30.250.10 }
+    depends_on: [api]
+    logging: *logs
+
+networks:
+  inside:
+  web:
+    ipam: { config: [{ subnet: 172.30.250.0/24 }] }
+
+volumes:
+  finex_production_data:
+  caddy_data:
+  caddy_config:
+
+secrets:
+  db_owner_password:
+    file: secrets/db_owner_password

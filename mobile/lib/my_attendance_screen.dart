@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
 import 'attendance_qr_scanner_screen.dart';
+import 'hebron_time.dart';
 import 'services/attendance_service.dart';
-
-const _navy = Color(0xFF001329);
-const _gold = Color(0xFFFFB900);
+import 'session_context.dart';
 
 class MyAttendanceScreen extends StatefulWidget {
   const MyAttendanceScreen({super.key, this.attendanceService});
@@ -19,94 +19,75 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
   late final AttendanceService _service =
       widget.attendanceService ?? AttendanceService();
   final List<AttendanceRecord> _records = [];
+  AttendanceStatus? _status;
   bool _loading = true;
-  bool _saving = false;
+  int _lastLoad = 0;
   String? _error;
   String _range = 'month';
   DateTime? _from;
   DateTime? _to;
 
-  AttendanceRecord? get _openRecord {
-    for (final record in _records) {
-      if (record.isOpen) return record;
-    }
-    return null;
-  }
-
   @override
   void initState() {
     super.initState();
-    _load();
+    if (!FinExSession.isManager) _load();
   }
 
   DateTime get _periodStart {
-    if (_range == 'today') {
-      final now = DateTime.now();
-      return DateTime(now.year, now.month, now.day);
-    }
+    final today = hebronToday();
+    if (_range == 'today') return today;
     if (_range == 'custom' && _from != null) return _from!;
-    final now = DateTime.now();
-    return DateTime(now.year, now.month, 1);
+    return DateTime(today.year, today.month);
   }
 
-  DateTime get _periodEnd {
-    if (_range == 'custom' && _to != null) return _to!;
-    final now = DateTime.now();
-    return DateTime(now.year, now.month, now.day);
-  }
+  DateTime get _periodEnd =>
+      _range == 'custom' && _to != null ? _to! : hebronToday();
 
   Future<void> _load() async {
+    final load = ++_lastLoad;
     setState(() {
       _loading = true;
       _error = null;
     });
+    AttendanceStatus? status;
+    var records = <AttendanceRecord>[];
+    String? failure;
     try {
-      final records = await _service.getMyAttendance(
+      status = await _service.getStatus();
+      records = await _service.getMyAttendance(
         from: _periodStart,
         to: _periodEnd,
       );
-      if (!mounted) return;
-      setState(() {
-        _records
-          ..clear()
-          ..addAll(records);
-      });
-    } catch (error) {
-      if (mounted) setState(() => _error = _errorMessage(error));
-    } finally {
-      if (mounted) setState(() => _loading = false);
+    } on AttendanceException catch (error) {
+      failure = error.message;
     }
+    // Only the last request counts, e.g. after choosing two periods quickly.
+    if (!mounted || load != _lastLoad) return;
+    setState(() {
+      _loading = false;
+      _error = failure;
+      _status = status;
+      _records
+        ..clear()
+        ..addAll(records);
+    });
   }
 
-  Future<void> _toggleAttendance() async {
-    if (_saving) return;
-    final openRecord = _openRecord;
-    setState(() => _saving = true);
-    try {
-      if (openRecord == null) {
-        final checkedIn = await Navigator.of(context).push<bool>(
-          MaterialPageRoute(
-            builder: (_) =>
-                AttendanceQrScannerScreen(attendanceService: _service),
-          ),
-        );
-        if (checkedIn == true) await _load();
-      } else {
-        await _service.checkOut();
-        await _load();
-      }
-    } catch (error) {
-      if (mounted) _showError(_errorMessage(error));
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+  Future<void> _scan() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => AttendanceQrScannerScreen(attendanceService: _service),
+      ),
+    );
+    // Whatever the scanner showed, the server knows the current state.
+    if (mounted) await _load();
   }
 
   Future<void> _pickDates() async {
     final picked = await showDateRangePicker(
       context: context,
       firstDate: DateTime(2020),
-      lastDate: DateTime.now(),
+      lastDate: hebronToday(),
       initialDateRange: _from != null && _to != null
           ? DateTimeRange(start: _from!, end: _to!)
           : null,
@@ -121,29 +102,57 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
     }
   }
 
-  String _date(DateTime value) =>
-      '${value.day.toString().padLeft(2, '0')}/'
-      '${value.month.toString().padLeft(2, '0')}/${value.year}';
-
-  String _dateTime(DateTime value) {
-    final local = value.toLocal();
-    return '${_date(local)} '
-        '${local.hour.toString().padLeft(2, '0')}:'
-        '${local.minute.toString().padLeft(2, '0')}';
+  String _statusText() {
+    final status = _status;
+    if (status == null) {
+      return _loading ? 'جارٍ تحميل حالتك…' : 'تعذر معرفة حالتك الحالية.';
+    }
+    final open = status.openSession;
+    return open == null
+        ? 'لا يوجد دوام مفتوح حالياً. المسح التالي يسجّل الدخول.'
+        : 'بدأ دوامك في ${formatHebronDateTime(open.checkedInAt)} '
+              'في الفرع ${open.branchId}. المسح التالي يسجّل الانصراف.';
   }
 
-  String _errorMessage(Object error) =>
-      error.toString().replaceFirst('Exception: ', '').trim();
-
-  void _showError(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+  Widget _recordCard(AttendanceRecord record) {
+    final (label, color) = switch (record.status) {
+      AttendanceSessionStatus.open => ('مفتوح', context.colors.success),
+      AttendanceSessionStatus.closed => ('مغلق', context.colors.neutral),
+      AttendanceSessionStatus.needsReview => ('يحتاج مراجعة', context.colors.warning),
+    };
+    final checkedOutAt = record.checkedOutAt;
+    return Card(
+      child: ListTile(
+        title: Text(formatHebronDateTime(record.checkedInAt)),
+        subtitle: Text(
+          [
+            'الفرع: ${record.branchId}',
+            if (checkedOutAt != null) 'الانصراف: ${formatHebronDateTime(checkedOutAt)}',
+            if (record.status == AttendanceSessionStatus.needsReview)
+              'لم يُسجَّل الانصراف. يحدد المدير وقته.',
+            if (record.status == AttendanceSessionStatus.closed) ...[
+              if (record.isApproved)
+                'الساعات: ${record.approvedHours} (معتمدة)'
+              else
+                'الساعات: ${record.actualHours ?? '—'} (بانتظار الاعتماد)',
+              if (record.payableIls != null)
+                'المستحق: ${record.payableIls} ILS'
+              else if (record.isApproved)
+                'المستحق: غير محدد',
+            ],
+          ].join('\n'),
+        ),
+        trailing: Chip(
+          label: Text(label),
+          side: BorderSide(color: color),
+        ),
+      ),
+    );
   }
 
   Widget _tile(String title, String value, IconData icon) => Card(
     child: ListTile(
-      leading: Icon(icon, color: _navy),
+      leading: Icon(icon, color: context.colors.ink),
       title: Text(title),
       subtitle: Text(value),
     ),
@@ -151,17 +160,21 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final openRecord = _openRecord;
-    final approvedEarnings = _records
-        .where((record) => record.earnedIls != null)
-        .fold<double>(
-          0,
-          (sum, record) => sum + (double.tryParse(record.earnedIls!) ?? 0),
-        );
+    if (FinExSession.isManager) {
+      return const Scaffold(
+        body: Center(child: Text('هذا القسم للموظفين فقط.')),
+      );
+    }
+    final approved = _records.where((record) => record.isApproved);
+    final earnings = approved.isEmpty
+        ? 'لا يوجد دوام معتمد في هذه الفترة'
+        : approved.any((record) => record.payableIls == null)
+        ? 'غير محدد: يوجد دوام معتمد بلا أجر ساعة'
+        : '${approved.fold<double>(0, (sum, record) => sum + (double.tryParse(record.payableIls!) ?? 0)).toStringAsFixed(2)} ILS';
     return Scaffold(
       appBar: AppBar(
         title: const Text('دوامي'),
-        backgroundColor: _navy,
+        backgroundColor: context.colors.bar,
         foregroundColor: Colors.white,
         actions: [
           IconButton(
@@ -177,35 +190,35 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
           padding: const EdgeInsets.all(16),
           children: [
             Card(
-              color: const Color(0xFFEAF2FF),
+              color: context.colors.infoSurface,
               child: Padding(
                 padding: const EdgeInsets.all(14),
-                child: Text(
-                  openRecord == null
-                      ? 'لا يوجد دوام مفتوح حالياً.'
-                      : 'بدأ دوامك في ${_dateTime(openRecord.checkedInAt)} '
-                            'في الفرع ${openRecord.branchId}.',
-                ),
+                child: Text(_statusText()),
               ),
             ),
+            if (_status?.hasSessionUnderReview ?? false)
+              Card(
+                color: context.colors.notice,
+                child: ListTile(
+                  leading: Icon(
+                    Icons.warning_amber_rounded,
+                    color: context.colors.warning,
+                  ),
+                  title: Text('لديك دوام يحتاج مراجعة'),
+                  subtitle: Text(
+                    'مرّت أكثر من 16 ساعة دون تسجيل الانصراف. راجع مدير فرعك '
+                    'لتحديد وقت الانصراف؛ لا تُحتسب ساعاته قبل ذلك.',
+                  ),
+                ),
+              ),
             const SizedBox(height: 10),
             FilledButton.icon(
-              onPressed: _saving ? null : _toggleAttendance,
-              icon: _saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(
-                      openRecord == null ? Icons.qr_code_scanner : Icons.logout,
-                    ),
-              label: Text(
-                openRecord == null ? 'مسح QR لتسجيل الحضور' : 'تسجيل الانصراف',
-              ),
+              onPressed: _scan,
+              icon: const Icon(Icons.qr_code_scanner),
+              label: const Text('مسح رمز الحضور'),
               style: FilledButton.styleFrom(
-                backgroundColor: _gold,
-                foregroundColor: _navy,
+                backgroundColor: AppColors.gold,
+                foregroundColor: AppColors.onGold,
                 padding: const EdgeInsets.symmetric(vertical: 16),
               ),
             ),
@@ -241,7 +254,7 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
               ],
             ),
             if (_range == 'custom' && _from != null && _to != null)
-              Text('من ${_date(_from!)} إلى ${_date(_to!)}'),
+              Text('من ${formatDate(_from!)} إلى ${formatDate(_to!)}'),
             if (_loading) const LinearProgressIndicator(),
             if (_error != null)
               Card(
@@ -260,27 +273,15 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
             ),
             _tile(
               'المستحق المعتمد',
-              '${approvedEarnings.toStringAsFixed(2)} ILS',
+              earnings,
               Icons.account_balance_wallet_outlined,
             ),
-            if (!_loading && _records.isEmpty)
+            if (!_loading && _error == null && _records.isEmpty)
               const Padding(
                 padding: EdgeInsets.all(20),
                 child: Text('لا توجد سجلات دوام للفترة المختارة.'),
               ),
-            for (final record in _records)
-              Card(
-                child: ListTile(
-                  title: Text(_dateTime(record.checkedInAt)),
-                  subtitle: Text(
-                    'الفرع: ${record.branchId}\n'
-                    'الانصراف: ${record.checkedOutAt == null ? 'ما زال الدوام مفتوحاً' : _dateTime(record.checkedOutAt!)}\n'
-                    'الساعات: ${record.approvedHours ?? record.actualHours ?? 'بانتظار الاعتماد'}'
-                    '${record.approvedHours == null ? ' (غير معتمدة)' : ' (معتمدة)'}\n'
-                    'الأجر المحسوب: ${record.earnedIls ?? 'بانتظار الاعتماد'} ILS',
-                  ),
-                ),
-              ),
+            for (final record in _records) _recordCard(record),
           ],
         ),
       ),

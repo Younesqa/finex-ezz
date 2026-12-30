@@ -4,11 +4,14 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
+import 'app_theme.dart';
+import 'attendance_qr_display_screen.dart';
 import 'dashboards/manager_dashboard.dart';
 import 'dashboards/employee_dashboard.dart';
 import 'change_password_screen.dart';
 import 'session_context.dart';
 import 'services/auth_service.dart';
+import 'services/api_errors.dart';
 
 Map<String, bool> _permissionGrants(Map<String, dynamic> profile) =>
     Map<String, bool>.fromEntries(
@@ -31,9 +34,6 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  static const Color navy = Color(0xFF001226);
-  static const Color gold = Color(0xFFFFB900);
-  static const Color outline = Color(0xFF405065);
 
   final _formKey = GlobalKey<FormState>();
   final _username = TextEditingController();
@@ -126,7 +126,7 @@ class _LoginScreenState extends State<LoginScreen> {
     if (details.isEmpty || details == 'Login failed') {
       return 'تعذر تسجيل الدخول. حاول مرة أخرى.';
     }
-    return 'تعذر تسجيل الدخول: $details';
+    return describeDetail(details) ?? 'تعذر تسجيل الدخول. حاول مرة أخرى.';
   }
 
   void _showLoginError(String message) {
@@ -135,7 +135,7 @@ class _LoginScreenState extends State<LoginScreen> {
       ..showSnackBar(
         SnackBar(
           content: Text(message, textDirection: TextDirection.rtl),
-          backgroundColor: Colors.redAccent,
+          backgroundColor: context.colors.dangerFill,
         ),
       );
   }
@@ -150,6 +150,8 @@ class _LoginScreenState extends State<LoginScreen> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
+          // The keyboard leaves little room on a small phone.
+          scrollable: true,
           title: const Text(
             'استعادة كلمة المرور',
             textDirection: TextDirection.rtl,
@@ -162,6 +164,12 @@ class _LoginScreenState extends State<LoginScreen> {
               children: [
                 const Text(
                   'أرسل طلباً إلى مدير فرعك لإعادة تعيين كلمة المرور.',
+                ),
+                const SizedBox(height: 8),
+                // Shown to everyone, so that it tells nothing about an account.
+                Text(
+                  'إذا كنت مدير فرع، فتواصل مع مالك النظام.',
+                  style: TextStyle(color: context.colors.muted),
                 ),
                 if (!submitted) ...[
                   const SizedBox(height: 16),
@@ -177,7 +185,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ],
                 if (error != null) ...[
                   const SizedBox(height: 12),
-                  Text(error!, style: const TextStyle(color: Colors.red)),
+                  Text(error!, style: TextStyle(color: context.colors.danger)),
                 ],
                 if (submitted) ...[
                   const SizedBox(height: 12),
@@ -245,7 +253,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: navy,
+      backgroundColor: context.colors.brand,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -257,7 +265,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 children: [
                   const Icon(
                     Icons.currency_exchange_rounded,
-                    color: gold,
+                    color: AppColors.gold,
                     size: 66,
                   ),
                   const SizedBox(height: 10),
@@ -275,7 +283,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         TextSpan(
                           text: 'Ex',
-                          style: TextStyle(color: gold),
+                          style: TextStyle(color: AppColors.gold),
                         ),
                       ],
                     ),
@@ -329,8 +337,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         children: [
                           Checkbox(
                             value: _rememberMe,
-                            activeColor: gold,
-                            checkColor: navy,
+                            activeColor: AppColors.gold,
+                            checkColor: AppColors.onGold,
                             side: const BorderSide(color: Colors.white),
                             onChanged: _busy
                                 ? null
@@ -363,7 +371,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: ElevatedButton(
                       onPressed: _busy ? null : _login,
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: gold,
+                        backgroundColor: AppColors.gold,
                         foregroundColor: Colors.black,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(9),
@@ -375,7 +383,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               height: 23,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2.5,
-                                color: navy,
+                                color: AppColors.onGold,
                               ),
                             )
                           : const Text(
@@ -394,6 +402,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.white54, fontSize: 12),
                   ),
+                  const AttendanceDisplayEntry(),
                 ],
               ),
             ),
@@ -441,19 +450,19 @@ class _LoginScreenState extends State<LoginScreen> {
               : null,
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(11),
-            borderSide: const BorderSide(color: outline),
+            borderSide: BorderSide(color: context.colors.brandOutline),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(11),
-            borderSide: const BorderSide(color: gold),
+            borderSide: const BorderSide(color: AppColors.gold),
           ),
           errorBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(11),
-            borderSide: const BorderSide(color: Colors.redAccent),
+            borderSide: const BorderSide(color: AppColors.onBrandDanger),
           ),
           focusedErrorBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(11),
-            borderSide: const BorderSide(color: Colors.redAccent),
+            borderSide: const BorderSide(color: AppColors.onBrandDanger),
           ),
           contentPadding: const EdgeInsets.symmetric(
             vertical: 17,

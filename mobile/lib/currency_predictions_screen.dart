@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'app_theme.dart';
 import 'exchange_rates_store.dart';
 
 /// UI-only contract. Backend should supply direction, confidence and explanation
@@ -34,8 +35,8 @@ class _CurrencyPredictionsScreenState extends State<CurrencyPredictionsScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('توقع أسعار العملات'), centerTitle: true,
-      backgroundColor: const Color(0xFF001329), foregroundColor: Colors.white),
-    backgroundColor: const Color(0xFFF8F9FB),
+      backgroundColor: context.colors.bar, foregroundColor: Colors.white),
+    backgroundColor: context.colors.background,
     body: ListView(padding: const EdgeInsets.all(18), children: [
       const Text('توقع اتجاه سعر الصرف', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
       const SizedBox(height: 8),
@@ -56,18 +57,18 @@ class _CurrencyPredictionsScreenState extends State<CurrencyPredictionsScreen> {
         valueListenable: CurrencyPredictionsStore.predictions,
         builder: (context, _, __) {
           final prediction = CurrencyPredictionsStore.get(pair, days);
-          if (prediction == null) return const Card(child: Padding(
+          if (prediction == null) return Card(child: Padding(
             padding: EdgeInsets.all(20), child: Column(children: [
-              Icon(Icons.query_stats, size: 38, color: Colors.grey),
+              Icon(Icons.query_stats, size: 38, color: context.colors.muted),
               SizedBox(height: 10),
               Text('لا يوجد توقع متاح حالياً', style: TextStyle(fontWeight: FontWeight.bold)),
               SizedBox(height: 8),
               Text('سيظهر توقع الخادم هنا بعد ربط Backend بنموذج التنبؤ أو API خارجي.', textAlign: TextAlign.center),
             ])));
           final (icon, label, color) = switch (prediction.direction) {
-            'up' => (Icons.trending_up, 'ارتفاع', Colors.green),
-            'down' => (Icons.trending_down, 'انخفاض', Colors.red),
-            _ => (Icons.trending_flat, 'استقرار', Colors.blueGrey),
+            'up' => (Icons.trending_up, 'ارتفاع', context.colors.success),
+            'down' => (Icons.trending_down, 'انخفاض', context.colors.danger),
+            _ => (Icons.trending_flat, 'استقرار', context.colors.neutral),
           };
           return Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(children: [
             Icon(icon, color: color, size: 44),

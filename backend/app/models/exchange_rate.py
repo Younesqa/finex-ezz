@@ -44,6 +44,14 @@ class ExchangeRate(Base):
         nullable=False,
     )
 
+    # How far, in percent, the rate of one exchange may differ from these.
+    margin_percent: Mapped[Decimal] = mapped_column(
+        Numeric(4, 2),
+        nullable=False,
+        default=Decimal(0),
+        server_default="0",
+    )
+
     updated_by: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("users.user_id", name="fk_rate_updated_by"),

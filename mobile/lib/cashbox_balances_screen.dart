@@ -1,112 +1,160 @@
 import 'package:flutter/material.dart';
-import 'session_context.dart';
 
-class CashboxCurrencyBalance {
-  final String code;
-  final String name;
-  final double? balance;
-  const CashboxCurrencyBalance(this.code, this.name, this.balance);
+import 'app_theme.dart';
+import 'cashbox_statement_screen.dart';
+import 'services/cashbox_service.dart';
+
+/// The four balances of one cashbox. They are never added together.
+class CashboxBalancesList extends StatelessWidget {
+  const CashboxBalancesList(this.cashbox, {super.key});
+
+  final EmployeeCashbox cashbox;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      for (final (code, name) in cashboxCurrencies)
+        ListTile(
+          dense: true,
+          key: ValueKey('balance-${cashbox.userId}-$code'),
+          leading: CircleAvatar(
+            backgroundColor: context.colors.notice,
+            child: Text(
+              code,
+              style: TextStyle(fontSize: 11, color: context.colors.ink),
+            ),
+          ),
+          title: Text(name),
+          subtitle: cashbox.disabledCurrencies.contains(code)
+              ? Text(
+                  'غير مفعّلة محاسبياً: لا يوجد سعر تقييم رسمي سارٍ',
+                  style: TextStyle(color: context.colors.danger),
+                )
+              : null,
+          trailing: Text(
+            '${cashbox.balances[code] ?? 'غير متاح'} $code',
+            textDirection: TextDirection.ltr,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: context.colors.ink,
+            ),
+          ),
+        ),
+    ],
+  );
 }
 
-/// Supply the complete currency list and balances from the authenticated backend.
-/// Null balance means the amount is not yet verified or loaded.
-class CashboxBalancesStore {
-  static final ValueNotifier<List<CashboxCurrencyBalance>> balances = ValueNotifier([
-    const CashboxCurrencyBalance('USD', 'الدولار الأمريكي', null),
-    const CashboxCurrencyBalance('JOD', 'الدينار الأردني', null),
-    const CashboxCurrencyBalance('ILS', 'الشيكل', null),
-    const CashboxCurrencyBalance('EUR', 'اليورو', null),
-  ]);
-  static void updateFromBackend(List<CashboxCurrencyBalance> items) {
-    balances.value = List.unmodifiable(items);
-  }
-  static void clear() {
-    balances.value = [
-      const CashboxCurrencyBalance('USD', 'الدولار الأمريكي', null),
-      const CashboxCurrencyBalance('JOD', 'الدينار الأردني', null),
-      const CashboxCurrencyBalance('ILS', 'الشيكل', null),
-      const CashboxCurrencyBalance('EUR', 'اليورو', null),
-    ];
-  }
+/// The signed-in employee's own cashbox.
+class CashboxBalancesScreen extends StatefulWidget {
+  const CashboxBalancesScreen({super.key, this.service});
+
+  final CashboxService? service;
+
+  @override
+  State<CashboxBalancesScreen> createState() => _CashboxBalancesScreenState();
 }
 
-class CashboxBalancesScreen extends StatelessWidget {
-  const CashboxBalancesScreen({super.key});
+class _CashboxBalancesScreenState extends State<CashboxBalancesScreen> {
+  late final CashboxService _service = widget.service ?? CashboxService();
+  EmployeeCashbox? _cashbox;
+  String? _error;
 
-  static const Color _navy = Color(0xFF001329);
-  static const Color _gold = Color(0xFFFFB900);
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    EmployeeCashbox? cashbox;
+    String? failure;
+    try {
+      cashbox = await _service.getMine();
+    } on CashboxException catch (error) {
+      failure = error.message;
+    }
+    if (!mounted) return;
+    // After a failure no older balance stays on screen as if it were current.
+    setState(() {
+      _cashbox = cashbox;
+      _error = failure;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final verified = FinExSession.hasActiveCashbox;
+    final cashbox = _cashbox;
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FB),
+      backgroundColor: context.colors.background,
       appBar: AppBar(
         title: const Text('عملات صندوقي'),
         centerTitle: true,
-        backgroundColor: _navy,
+        backgroundColor: context.colors.bar,
         foregroundColor: Colors.white,
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Container(
+      body: Directionality(
+        textDirection: TextDirection.rtl,
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: _navy, borderRadius: BorderRadius.circular(14)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('الصندوق الحالي', style: TextStyle(color: _gold, fontWeight: FontWeight.bold, fontSize: 17)),
-              const SizedBox(height: 12),
-              Text('الموظف: ${FinExSession.username ?? 'غير محدد'}', style: const TextStyle(color: Colors.white)),
-              const SizedBox(height: 7),
-              Text('الفرع: ${FinExSession.branchName ?? 'غير مرتبط بالخادم'}', style: const TextStyle(color: Colors.white)),
-              const SizedBox(height: 7),
-              Text('الصندوق: ${verified ? (FinExSession.cashboxName ?? FinExSession.cashboxId!) : 'لا يوجد صندوق موثق'}', style: const TextStyle(color: Colors.white)),
-            ]),
-          ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(color: const Color(0xFFFFF3D6), borderRadius: BorderRadius.circular(12)),
-            child: const Text(
-              'الأرصدة الفعلية غير متاحة حالياً. يجب تحميل رصيد كل عملة لصندوق الموظف من Backend بعد تسجيل الدخول. لا نعرض أرقاماً افتراضية على أنها أرصدة حقيقية.',
-              textAlign: TextAlign.right,
-              style: TextStyle(color: Color(0xFF705000), height: 1.5),
+            children: [
+              if (_error != null) ...[
+                Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: context.colors.danger),
+                ),
+                TextButton.icon(
+                  onPressed: _load,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('إعادة المحاولة'),
+                ),
+              ] else if (cashbox == null)
+                const LinearProgressIndicator()
+              else ...[
+                Card(
+                  color: context.colors.surface,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'صندوق ${cashbox.fullName}',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: context.colors.ink,
+                          ),
+                        ),
+                        Text('الفرع: ${cashbox.branchName}'),
+                        const Divider(),
+                        CashboxBalancesList(cashbox),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+              backgroundColor: context.colors.bar,
+              foregroundColor: Colors.white,
             ),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => CashboxStatementScreen(service: _service),
+                    ),
+                  ),
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  label: const Text('كشف حركة صندوقي'),
+                ),
+              ],
+            ],
           ),
-          const SizedBox(height: 20),
-          const Text('أرصدة العملات في صندوقي', textAlign: TextAlign.right,
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _navy)),
-          const SizedBox(height: 12),
-          ValueListenableBuilder<List<CashboxCurrencyBalance>>(
-            valueListenable: CashboxBalancesStore.balances,
-            builder: (context, currencies, _) => Column(children: [
-          for (final currency in currencies)
-            Card(
-              margin: const EdgeInsets.only(bottom: 10),
-              color: Colors.white,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-                child: Row(children: [
-                  CircleAvatar(backgroundColor: const Color(0xFFFFF3D6), child: Icon(Icons.monetization_on_outlined, color: _navy)),
-                  const SizedBox(width: 12),
-                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(currency.code, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-                    Text(currency.name, style: const TextStyle(color: Colors.black54)),
-                  ])),
-                  Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                    Text(currency.balance == null ? 'غير متاح' : currency.balance!.toStringAsFixed(2),
-                      style: const TextStyle(color: _navy, fontWeight: FontWeight.bold)),
-                    Text(currency.balance == null ? 'بانتظار الربط' : currency.code,
-                      style: const TextStyle(color: Colors.black45, fontSize: 11)),
-                  ]),
-                ]),
-              ),
-            ),
-            ])),
-          const SizedBox(height: 8),
-          const Text('هذه الشاشة خاصة بصندوق الموظف، وليست أرصدة الخزنة الداخلية أو بقية الفروع.',
-            textAlign: TextAlign.right, style: TextStyle(color: Colors.black54)),
-        ],
+        ),
       ),
     );
   }

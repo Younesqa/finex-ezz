@@ -1,10 +1,14 @@
-from decimal import Decimal, ROUND_HALF_UP
+from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from app.core.db_actor import act_as
+from app.core.db_errors import business_error
 from app.models.user import User
 
 
@@ -31,7 +35,6 @@ def deposit_owner_capital(
             raise HTTPException(403, "Inactive user")
 
         user_id = current_user.user_id
-        branch_id = current_user.branch_id
 
         # 2. Validate amount.
         if not amount.is_finite() or amount <= 0:
@@ -43,315 +46,51 @@ def deposit_owner_capital(
                 "Amount must have at most 2 decimal places",
             )
 
-        # 3. Lock requests using the same idempotency key.
-        db.execute(
-            text("""
-                SELECT pg_advisory_xact_lock(
-                    hashtextextended(CAST(:key AS text), 0)
-                )
-            """),
-            {"key": str(idempotency_key)},
-        )
-
-        # 4. Check previously processed request.
-        existing = (
+        # 3. The database function demands the proof of the user, locks the key and
+        # replays or posts the deposit.
+        act_as(db, user_id)
+        row = (
             db.execute(
                 text("""
-        SELECT
-            ct.cashbox_transaction_id,
-            ct.cashbox_id,
-            ct.user_id,
-            ct.transaction_id,
-            ct.transaction_type,
-            cb.currency_id,
-            ct.amount,
-            l.journal_entry_id,
-            je.entry_status
-        FROM cashbox_transactions ct
-        JOIN cashboxes cb
-            ON cb.cashbox_id = ct.cashbox_id
-        LEFT JOIN cashbox_journal_links l
-            ON l.cashbox_transaction_id =
-               ct.cashbox_transaction_id
-        LEFT JOIN journal_entries je
-            ON je.entry_id = l.journal_entry_id
-        WHERE ct.idempotency_key =
-              CAST(:key AS UUID)
-    """),
-                {"key": str(idempotency_key)},
-            )
-            .mappings()
-            .first()
-        )
-
-        if existing:
-            if (
-                existing["cashbox_id"] != cashbox_id
-                or existing["user_id"] != user_id
-                or existing["transaction_id"] is not None
-                or existing["transaction_type"] != "deposit"
-                or Decimal(existing["amount"]) != amount
-            ):
-                raise HTTPException(
-                    409,
-                    "Idempotency key reused with different data",
-                )
-
-            if (
-                existing["journal_entry_id"] is None
-                or existing["entry_status"] != "posted"
-            ):
-                raise HTTPException(
-                    409,
-                    "Previous deposit has incomplete accounting records",
-                )
-
-            result = {
-                "cashbox_transaction_id": existing["cashbox_transaction_id"],
-                "journal_entry_id": existing["journal_entry_id"],
-                "amount": str(existing["amount"]),
-                "currency_id": existing["currency_id"],
-                "status": "already_processed",
-            }
-
-            db.commit()
-            return result
-
-        # 5. Validate cashbox belongs to authenticated user's branch.
-        cashbox = (
-            db.execute(
-                text("""
-                SELECT cashbox_id, branch_id, currency_id
-                FROM cashboxes
-                WHERE cashbox_id = :cashbox_id
-                  AND branch_id = :branch_id
-                  AND is_active IS TRUE
-            """),
+                    SELECT o_movement_id, o_entry_id, o_currency_id, o_already_processed
+                    FROM public.finex_api_deposit_owner_capital(
+                        :user_id,
+                        :cashbox_id,
+                        :amount,
+                        CAST(:idempotency_key AS UUID),
+                        :notes
+                    )
+                """),
                 {
+                    "user_id": user_id,
                     "cashbox_id": cashbox_id,
-                    "branch_id": branch_id,
+                    "amount": amount,
+                    "idempotency_key": str(idempotency_key),
+                    "notes": notes,
                 },
             )
             .mappings()
-            .first()
+            .one()
         )
 
-        if not cashbox:
-            raise HTTPException(404, "Active cashbox not found")
-
-        # 6. Get accounting valuation rate.
-        rate = db.execute(
-            text("""
-                SELECT public.get_accounting_usd_rate(
-                    :currency_id,
-                    CURRENT_TIMESTAMP
-                )
-            """),
-            {"currency_id": cashbox["currency_id"]},
-        ).scalar_one()
-
-        rate = Decimal(str(rate))
-
-        if not rate.is_finite() or rate <= 0:
-            raise HTTPException(
-                400,
-                "Invalid accounting valuation rate",
-            )
-
-        amount_usd = (amount * rate).quantize(
-            Decimal("0.01"),
-            rounding=ROUND_HALF_UP,
-        )
-
-        if amount_usd <= 0:
-            raise HTTPException(
-                400,
-                "Amount is too small for USD accounting valuation",
-            )
-
-        # 7. Verify required accounting accounts.
-        accounts = db.execute(text("""
-                SELECT account_id, account_code
-                FROM accounts
-                WHERE account_code IN ('1100', '3100')
-                  AND is_active IS TRUE
-            """)).mappings().all()
-
-        account_ids = {row["account_code"]: row["account_id"] for row in accounts}
-
-        if "1100" not in account_ids or "3100" not in account_ids:
-            raise HTTPException(
-                500,
-                "Required accounting accounts are unavailable",
-            )
-
-        # 8. Create draft journal entry.
-        journal_id = db.execute(
-            text("""
-                INSERT INTO journal_entries (
-                    entry_number,
-                    branch_id,
-                    transaction_id,
-                    created_by,
-                    description,
-                    entry_status
-                )
-                VALUES (
-                    :entry_number,
-                    :branch_id,
-                    NULL,
-                    :created_by,
-                    :description,
-                    'draft'
-                )
-                RETURNING entry_id
-            """),
-            {
-                "entry_number": f"CBX-{idempotency_key.hex.upper()}",
-                "branch_id": branch_id,
-                "created_by": user_id,
-                "description": "Owner capital deposited into cashbox",
-            },
-        ).scalar_one()
-
-        # 9. Debit: Cash in Cashboxes (1100).
-        db.execute(
-            text("""
-                INSERT INTO journal_entry_lines (
-                    entry_id,
-                    account_id,
-                    currency_id,
-                    debit,
-                    credit,
-                    exchange_rate,
-                    description,
-                    debit_usd,
-                    credit_usd
-                )
-                VALUES (
-                    :entry_id,
-                    :account_id,
-                    :currency_id,
-                    :amount,
-                    0,
-                    :rate,
-                    :description,
-                    :amount_usd,
-                    0
-                )
-            """),
-            {
-                "entry_id": journal_id,
-                "account_id": account_ids["1100"],
-                "currency_id": cashbox["currency_id"],
-                "amount": amount,
-                "rate": rate,
-                "description": "Cashbox deposit",
-                "amount_usd": amount_usd,
-            },
-        )
-
-        # 10. Credit: Owner Capital (3100).
-        db.execute(
-            text("""
-                INSERT INTO journal_entry_lines (
-                    entry_id,
-                    account_id,
-                    currency_id,
-                    debit,
-                    credit,
-                    exchange_rate,
-                    description,
-                    debit_usd,
-                    credit_usd
-                )
-                VALUES (
-                    :entry_id,
-                    :account_id,
-                    :currency_id,
-                    0,
-                    :amount,
-                    :rate,
-                    :description,
-                    0,
-                    :amount_usd
-                )
-            """),
-            {
-                "entry_id": journal_id,
-                "account_id": account_ids["3100"],
-                "currency_id": cashbox["currency_id"],
-                "amount": amount,
-                "rate": rate,
-                "description": "Owner capital",
-                "amount_usd": amount_usd,
-            },
-        )
-
-        # 11. Record cashbox movement using existing DB function.
-        movement_id = db.execute(
-            text("""
-                SELECT public.record_cashbox_movement(
-                    :cashbox_id,
-                    :user_id,
-                    'deposit',
-                    :amount,
-                    NULL,
-                    CAST(:idempotency_key AS UUID),
-                    :notes
-                )
-            """),
-            {
-                "cashbox_id": cashbox_id,
-                "user_id": user_id,
-                "amount": amount,
-                "idempotency_key": str(idempotency_key),
-                "notes": notes,
-            },
-        ).scalar_one()
-
-        # 12. Link movement to journal.
-        db.execute(
-            text("""
-                INSERT INTO cashbox_journal_links (
-                    cashbox_transaction_id,
-                    journal_entry_id
-                )
-                VALUES (:movement_id, :journal_id)
-            """),
-            {
-                "movement_id": movement_id,
-                "journal_id": journal_id,
-            },
-        )
-
-        # 13. Post journal.
-        result = db.execute(
-            text("""
-                UPDATE journal_entries
-                SET entry_status = 'posted'
-                WHERE entry_id = :journal_id
-                  AND entry_status = 'draft'
-            """),
-            {"journal_id": journal_id},
-        )
-
-        if result.rowcount != 1:
-            raise HTTPException(
-                409,
-                "Could not post accounting journal",
-            )
-
-        # 14. Commit everything atomically.
         db.commit()
 
         return {
-            "cashbox_transaction_id": movement_id,
-            "journal_entry_id": journal_id,
+            "cashbox_transaction_id": row["o_movement_id"],
+            "journal_entry_id": row["o_entry_id"],
             "amount": str(amount),
-            "currency_id": cashbox["currency_id"],
-            "status": "posted",
+            "currency_id": row["o_currency_id"],
+            "status": "already_processed" if row["o_already_processed"] else "posted",
         }
+
+    except DBAPIError as error:
+        db.rollback()
+        translated = business_error(
+            error, forbidden="Not authorized to deposit owner capital"
+        )
+        if translated is None:
+            raise
+        raise translated from error
 
     except HTTPException:
         db.rollback()
@@ -360,3 +99,90 @@ def deposit_owner_capital(
     except Exception:
         db.rollback()
         raise
+
+
+def list_employee_cashboxes(
+    db: Session,
+    *,
+    actor_id: int,
+    whole_branch: bool = False,
+) -> list[dict]:
+    """The actor's own cashbox, or for a manager every cashbox in the own branch.
+
+    The database takes actor_id only with its proof and decides what may be read.
+    """
+    rows = _read(
+        db,
+        "SELECT * FROM public.finex_api_list_cashboxes(:actor_id, :whole_branch)",
+        {"actor_id": actor_id, "whole_branch": whole_branch},
+    )
+    employee_fields = ("user_id", "full_name", "is_active", "branch_id", "branch_name")
+    cashboxes: dict[int, dict] = {}
+    for row in rows:
+        cashbox = cashboxes.setdefault(
+            row["user_id"],
+            {**{name: row[name] for name in employee_fields}, "balances": []},
+        )
+        cashbox["balances"].append(
+            {name: value for name, value in row.items() if name not in employee_fields}
+        )
+    return list(cashboxes.values())
+
+
+def get_cashbox_statement(
+    db: Session,
+    *,
+    actor_id: int,
+    user_id: int,
+    currency_code: str | None = None,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
+    skip: int = 0,
+    limit: int = 50,
+) -> dict | None:
+    """Movements and totals per currency of one employee's cashbox.
+
+    The own statement covers every branch the employee has worked in. A manager gets
+    what the employee did in the manager's branch, or None when that is nothing.
+    """
+    report = _read(
+        db,
+        """
+            SELECT * FROM public.finex_api_cashbox_statement(
+                :actor_id, :user_id, :currency_code, CAST(:created_from AS timestamptz),
+                CAST(:created_to AS timestamptz), :skip, :limit)
+        """,
+        {
+            "actor_id": actor_id,
+            "user_id": user_id,
+            "currency_code": currency_code,
+            "created_from": created_from,
+            "created_to": created_to,
+            "skip": skip,
+            "limit": limit,
+        },
+    )[0]
+    if not report["currencies"]:
+        return None
+    return {
+        "user_id": user_id,
+        "full_name": report["currencies"][0]["full_name"],
+        "currencies": report["currencies"],
+        "movements": report["movements"] or [],
+        "movement_count": sum(c["movement_count"] for c in report["currencies"]),
+    }
+
+
+def _read(db: Session, sql: str, params: dict) -> list:
+    try:
+        act_as(db, params["actor_id"])
+        return db.execute(text(sql), params).mappings().all()
+    except DBAPIError as error:
+        db.rollback()
+        translated = business_error(
+            error,
+            forbidden="You do not have permission to access another employee's cashbox",
+        )
+        if translated is None:
+            raise
+        raise translated from error

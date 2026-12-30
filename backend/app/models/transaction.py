@@ -3,8 +3,10 @@ from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Integer,
     Numeric,
     String,
@@ -19,6 +21,23 @@ from app.db.base import Base
 
 class Transaction(Base):
     __tablename__ = "transactions"
+    __table_args__ = (
+        # A customer of the same branch, and a beneficiary of that customer.
+        ForeignKeyConstraint(
+            ["customer_id", "branch_id"],
+            ["customers.customer_id", "customers.branch_id"],
+            name="fk_transaction_customer_branch",
+        ),
+        ForeignKeyConstraint(
+            ["beneficiary_id", "customer_id"],
+            ["beneficiaries.beneficiary_id", "beneficiaries.customer_id"],
+            name="fk_transaction_beneficiary_customer",
+        ),
+        CheckConstraint(
+            "beneficiary_id IS NULL OR customer_id IS NOT NULL",
+            name="chk_transaction_beneficiary_customer",
+        ),
+    )
 
     transaction_id: Mapped[int] = mapped_column(
         Integer,

@@ -1,0 +1,6 @@
+# Only what the image needs. Everything else, .env and private_data included, stays out.
+**
+!backend/requirements.txt
+!backend/app/**
+**/__pycache__
+**/.env*

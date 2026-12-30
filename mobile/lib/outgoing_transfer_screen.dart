@@ -1,22 +1,28 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:qr_flutter/qr_flutter.dart';
-import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
-import 'package:printing/printing.dart';
 
+import 'app_theme.dart';
+import 'pending_transfers_card.dart';
+import 'phone_number_field.dart';
+import 'services/api_client.dart';
 import 'services/branch_service.dart';
 import 'services/customer_service.dart';
+import 'services/transfer_service.dart';
 import 'session_context.dart';
-import 'transfer_store.dart';
-
-const _navy = Color(0xFF001329);
-const _gold = Color(0xFFFFB900);
+import 'transfer_details_screen.dart';
+import 'services/api_errors.dart';
 
 class OutgoingTransferScreen extends StatefulWidget {
-  const OutgoingTransferScreen({super.key});
+  const OutgoingTransferScreen({
+    super.key,
+    this.transferService,
+    this.customerService,
+    this.branchService,
+  });
+
+  final TransferService? transferService;
+  final CustomerService? customerService;
+  final BranchService? branchService;
 
   @override
   State<OutgoingTransferScreen> createState() => _OutgoingTransferScreenState();
@@ -31,31 +37,63 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
   final recipientCity = TextEditingController();
   final recipientPhone = TextEditingController();
   final amount = TextEditingController();
-  final notes = TextEditingController();
+  final fee = TextEditingController();
 
-  String currency = 'ILS';
+  CustomerModel? _sender;
+  BeneficiaryModel? _beneficiary;
+  List<TransferCurrency> _currencies = [];
+  int? _currencyId;
   int? receivingBranchId;
-  bool senderVerified = false;
-  final CustomerService _customerService = CustomerService();
+  late final CustomerService _customerService =
+      widget.customerService ?? CustomerService();
+  late final TransferService _transferService =
+      widget.transferService ?? TransferService();
   bool _submitting = false;
+
+  /// True until the stored operations are read and none is unresolved.
+  bool _blocked = true;
   bool _branchesLoading = true;
   String? _branchLoadError;
+  String? _currencyLoadError;
 
-  double get enteredAmount => double.tryParse(amount.text.trim()) ?? 0;
-
-  double get fee => demoFee(currency, enteredAmount);
+  int get _amountCents => parseCents(amount.text) ?? 0;
+  int get _feeCents => parseCents(fee.text) ?? 0;
+  String get _currencyCode {
+    for (final currency in _currencies) {
+      if (currency.id == _currencyId) return currency.code;
+    }
+    return '';
+  }
 
   @override
   void initState() {
     super.initState();
     _loadBranches();
+    _loadCurrencies();
+  }
+
+  Future<void> _loadCurrencies() async {
+    setState(() => _currencyLoadError = null);
+    try {
+      final currencies = await _transferService.currencies();
+      if (!mounted) return;
+      setState(() {
+        _currencies = currencies;
+        _currencyId ??= currencies
+            .where((currency) => currency.available)
+            .firstOrNull
+            ?.id;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _currencyLoadError = errorMessage(error));
+    }
   }
 
   Future<void> _loadBranches() async {
     try {
-      await BranchDirectory.refresh(force: true);
+      await BranchDirectory.refresh(force: true, service: widget.branchService);
     } catch (error) {
-      if (mounted) setState(() => _branchLoadError = error.toString());
+      if (mounted) setState(() => _branchLoadError = errorMessage(error));
     } finally {
       if (mounted) setState(() => _branchesLoading = false);
     }
@@ -77,7 +115,7 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
       recipientCity,
       recipientPhone,
       amount,
-      notes,
+      fee,
     ]) {
       controller.dispose();
     }
@@ -88,15 +126,15 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
     return InputDecoration(
       hintText: hint,
       filled: true,
-      fillColor: Colors.white,
+      fillColor: context.colors.field,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Color(0xFFDCE2EB)),
+        borderSide: BorderSide(color: context.colors.border),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Color(0xFFDCE2EB)),
+        borderSide: BorderSide(color: context.colors.border),
       ),
     );
   }
@@ -147,6 +185,29 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
     );
   }
 
+  Widget _moneyField(
+    String label,
+    TextEditingController controller,
+    String? Function(int cents) check,
+  ) => field(
+    label,
+    controller,
+    hint: '0.00',
+    type: const TextInputType.numberWithOptions(decimal: true),
+    inputFormatters: [
+      TextInputFormatter.withFunction(
+        (oldValue, newValue) =>
+            newValue.text.isEmpty || parseCents(newValue.text) != null
+            ? newValue
+            : oldValue,
+      ),
+    ],
+    validator: (value) {
+      final cents = parseCents(value ?? '');
+      return cents == null ? 'أدخل $label' : check(cents);
+    },
+  );
+
   Future<void> _selectSender() async {
     if (!FinExSession.hasPermission('view_customers')) {
       if (!mounted) return;
@@ -163,7 +224,7 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
     } on Exception catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+            .showSnackBar(SnackBar(content: Text(errorMessage(error))));
       }
       return;
     }
@@ -194,14 +255,96 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
     );
     if (!mounted || selected == null) return;
     setState(() {
+      _sender = selected;
       sender.text = selected.fullNameAr ?? '';
       senderCity.text = selected.city ?? '';
-      senderVerified = true;
+      _setBeneficiary(null);
     });
   }
 
+  void _setBeneficiary(BeneficiaryModel? beneficiary) {
+    _beneficiary = beneficiary;
+    recipient.text = beneficiary?.fullNameAr ?? '';
+    recipientCity.text = beneficiary?.city ?? '';
+    recipientPhone.text = beneficiary?.phone ?? '';
+  }
+
+  void _message(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _selectBeneficiary() async {
+    final customer = _sender;
+    if (customer == null) {
+      _message('اختر المرسل أولاً.');
+      return;
+    }
+    final List<BeneficiaryModel> beneficiaries;
+    try {
+      beneficiaries = await _customerService.getBeneficiaries(
+        customer.customerId,
+      );
+    } on ApiClientException catch (error) {
+      _message(describeApiError(error));
+      return;
+    } catch (error) {
+      _message(errorMessage(error));
+      return;
+    }
+    if (!mounted) return;
+    final canAdd = FinExSession.hasPermission('manage_customers');
+    // The dialog returns a beneficiary, or true to add a new one.
+    final selected = await showDialog<Object>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('اختيار المستفيد'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              if (beneficiaries.isEmpty)
+                const Text('لا يوجد مستفيدون مسجلون لهذا الزبون.'),
+              for (final item in beneficiaries)
+                ListTile(
+                  title: Text(item.fullNameAr),
+                  subtitle: Text(
+                    [item.city, item.phone].whereType<String>().join(' - '),
+                  ),
+                  onTap: () => Navigator.pop(dialogContext, item),
+                ),
+              if (canAdd)
+                ListTile(
+                  leading: const Icon(Icons.person_add_alt),
+                  title: const Text('إضافة مستفيد جديد'),
+                  onTap: () => Navigator.pop(dialogContext, true),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || selected == null) return;
+    if (selected is BeneficiaryModel) {
+      setState(() => _setBeneficiary(selected));
+      return;
+    }
+    final created = await showDialog<BeneficiaryModel>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _NewBeneficiaryDialog(
+        service: _customerService,
+        customerId: customer.customerId,
+      ),
+    );
+    if (mounted && created != null) setState(() => _setBeneficiary(created));
+  }
+
   Future<void> submit() async {
-    if (_submitting || !formKey.currentState!.validate()) return;
+    if (_submitting || _blocked || !formKey.currentState!.validate()) return;
     final selectedBranch = _selectedReceivingBranch;
     if (selectedBranch == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -209,18 +352,18 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
       );
       return;
     }
-    if (!senderVerified) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('اختر مرسلاً من قائمة الزبائن أولاً.')),
-      );
+    final customer = _sender;
+    final beneficiary = _beneficiary;
+    final currencyId = _currencyId;
+    if (customer == null || beneficiary == null || currencyId == null) {
+      _message('اختر المرسل والمستفيد والعملة أولاً.');
       return;
     }
-    if (enteredAmount <= 0 || !enteredAmount.isFinite) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('أدخل مبلغاً صحيحاً أكبر من صفر')),
-      );
-      return;
-    }
+    // Fixed now, so that what the employee confirms is what is sent.
+    final amountText = formatCents(_amountCents);
+    final feeText = formatCents(_feeCents);
+    final totalText = formatCents(_amountCents + _feeCents);
+    final currency = _currencyCode;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -234,25 +377,11 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
             _confirmLine('المستفيد', recipient.text.trim()),
             _confirmLine('مدينة المستفيد', recipientCity.text.trim()),
             _confirmLine('فرع الاستلام', selectedBranch.name),
-            _confirmLine(
-              'المبلغ',
-              '${enteredAmount.toStringAsFixed(2)} $currency',
-            ),
-            _confirmLine(
-              'العمولة التجريبية',
-              '${fee.toStringAsFixed(2)} $currency',
-            ),
-            _confirmLine(
-              'الإجمالي',
-              '${(enteredAmount + fee).toStringAsFixed(2)} $currency',
-            ),
+            _confirmLine('المبلغ', '$amountText $currency'),
+            _confirmLine('العمولة', '$feeText $currency'),
+            _confirmLine('الإجمالي', '$totalText $currency'),
             const SizedBox(height: 12),
-            const Text('هل تريد تأكيد إصدار هذه الحوالة التجريبية؟'),
-            const SizedBox(height: 8),
-            const Text(
-              'تنبيه: هذا إصدار تجريبي داخل التطبيق، وليس حوالة مالية حقيقية.',
-              style: TextStyle(color: Colors.redAccent, fontSize: 12),
-            ),
+            const Text('هل تريد تأكيد إصدار هذه الحوالة؟'),
           ],
         ),
         actions: [
@@ -263,10 +392,10 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
           ElevatedButton(
             onPressed: () => Navigator.pop(dialogContext, true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: _gold,
-              foregroundColor: _navy,
+              backgroundColor: AppColors.gold,
+              foregroundColor: AppColors.onGold,
             ),
-            child: const Text('تأكيد الإصدار التجريبي'),
+            child: const Text('تأكيد الإصدار'),
           ),
         ],
       ),
@@ -274,288 +403,37 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
     if (!mounted || confirmed != true) return;
     setState(() => _submitting = true);
     try {
-      // DEMO ONLY: random local reference, not a backend-issued unique identifier.
-      final random = Random.secure();
-      String hex(int count) => List.generate(
-        count,
-        (_) => random.nextInt(16).toRadixString(16),
-      ).join().toUpperCase();
-      final reference = 'DEMO-FX-${hex(20)}';
-      final verificationToken = hex(32);
-      final record = TransferRecord(
-        number: reference,
-        sender: sender.text.trim(),
-        recipient: recipient.text.trim(),
-        senderCity: senderCity.text.trim(),
-        recipientCity: recipientCity.text.trim(),
-        recipientPhone: recipientPhone.text.trim(),
-        currency: currency,
-        notes: notes.text.trim(),
-        method: 'استلام نقدي من فرع',
-        receivingBranchId: selectedBranch.id.toString(),
-        receivingBranchName: selectedBranch.name,
-        amount: enteredAmount,
-        fee: fee,
-        createdAt: DateTime.now(),
+      final outcome = await _transferService.create(
+        CreateTransferRequest(
+          customerId: customer.customerId,
+          beneficiaryId: beneficiary.beneficiaryId,
+          currencyId: currencyId,
+          receivingBranchId: selectedBranch.id,
+          amount: amountText,
+          fee: feeText,
+          summary:
+              'إصدار $amountText $currency من ${sender.text} إلى ${recipient.text}',
+        ),
       );
-      transferRecords.value = [...transferRecords.value, record];
-      if (!mounted) return;
-      await _showIssuedTransfer(record, verificationToken);
+      _showIssued(outcome);
+    } on TransferException catch (error) {
+      _message(error.message);
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
   }
 
-  // Replace this with the company settings returned by the backend.
-  static const String _demoCompanyName = 'FinEx';
-
-  String _qrPayload(TransferRecord record, String token) =>
-      'FINEX-DEMO:${record.number}:$token';
-
-  Future<Uint8List> _createTransferPdf(
-    TransferRecord record,
-    String token,
-    PdfPageFormat format,
-  ) async {
-    final doc = pw.Document();
-    final arabic = await PdfGoogleFonts.notoNaskhArabicRegular();
-    final arabicBold = await PdfGoogleFonts.notoNaskhArabicBold();
-
-    pw.Widget item(String title, String value, {bool strong = false}) =>
-        pw.Padding(
-          padding: const pw.EdgeInsets.symmetric(vertical: 5),
-          child: pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-            children: [
-              pw.Expanded(
-                child: pw.Text(
-                  value,
-                  textDirection: pw.TextDirection.rtl,
-                  style: pw.TextStyle(
-                    font: strong ? arabicBold : arabic,
-                    fontSize: strong ? 12 : 10,
-                  ),
-                ),
-              ),
-              pw.SizedBox(width: 10),
-              pw.Text(
-                title,
-                textDirection: pw.TextDirection.rtl,
-                style: pw.TextStyle(font: arabicBold, fontSize: 10),
-              ),
-            ],
-          ),
-        );
-
-    doc.addPage(
-      pw.Page(
-        pageFormat: format,
-        margin: const pw.EdgeInsets.all(16),
-        build: (_) => pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-          mainAxisSize: pw.MainAxisSize.min,
-          children: [
-            pw.Center(
-              child: pw.Text(
-                _demoCompanyName,
-                style: pw.TextStyle(font: arabicBold, fontSize: 19),
-              ),
-            ),
-            pw.Center(
-              child: pw.Text(
-                'سند حوالة داخلية - تجريبي',
-                textDirection: pw.TextDirection.rtl,
-                style: pw.TextStyle(font: arabicBold, fontSize: 13),
-              ),
-            ),
-            pw.SizedBox(height: 10),
-            pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: [
-                pw.Expanded(
-                  child: pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
-                    children: [
-                      pw.Text(
-                        'رقم الحوالة',
-                        style: pw.TextStyle(font: arabicBold, fontSize: 10),
-                        textDirection: pw.TextDirection.rtl,
-                      ),
-                      pw.Text(
-                        record.number,
-                        style: pw.TextStyle(
-                          font: pw.Font.helveticaBold(),
-                          fontSize: 9,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                pw.BarcodeWidget(
-                  barcode: pw.Barcode.qrCode(),
-                  data: _qrPayload(record, token),
-                  width: 75,
-                  height: 75,
-                ),
-              ],
-            ),
-            pw.Divider(),
-            item('المرسل', record.sender),
-            item('مدينة المرسل', record.senderCity),
-            item('المستفيد', record.recipient),
-            item('هاتف المستفيد', record.recipientPhone),
-            item('مدينة المستفيد', record.recipientCity),
-            item('فرع الاستلام', record.receivingBranchName ?? '-'),
-            item(
-              'المبلغ',
-              '${record.amount.toStringAsFixed(2)} ${record.currency}',
-            ),
-            item(
-              'العمولة',
-              '${record.fee.toStringAsFixed(2)} ${record.currency}',
-            ),
-            pw.Divider(),
-            item(
-              'الإجمالي',
-              '${record.total.toStringAsFixed(2)} ${record.currency}',
-              strong: true,
-            ),
-            pw.SizedBox(height: 12),
-            pw.Text(
-              'نسخة تجريبية - غير مسجلة في قاعدة البيانات وغير صالحة للصرف',
-              textDirection: pw.TextDirection.rtl,
-              textAlign: pw.TextAlign.center,
-              style: pw.TextStyle(font: arabic, fontSize: 8),
-            ),
-          ],
-        ),
-      ),
-    );
-    return doc.save();
-  }
-
-  Future<void> _printTransfer(TransferRecord record, String token) async {
-    final paper = await showDialog<PdfPageFormat>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('اختيار ورقة الطباعة'),
-        content: const Text('اختر A4 أو إيصال 80mm حسب الطابعة المتصلة.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('إلغاء'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, PdfPageFormat.a4),
-            child: const Text('A4'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(
-              dialogContext,
-              PdfPageFormat(80 * PdfPageFormat.mm, 240 * PdfPageFormat.mm),
-            ),
-            child: const Text('80mm'),
-          ),
-        ],
-      ),
-    );
-    if (paper == null || !mounted) return;
-    try {
-      await Printing.layoutPdf(
-        onLayout: (requestedFormat) =>
-            _createTransferPdf(record, token, requestedFormat),
-        format: paper,
-        name: 'FinEx_${record.number}',
-      );
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('تعذر فتح الطباعة: $error')));
-    }
-  }
-
-  Future<void> _showIssuedTransfer(
-    TransferRecord record,
-    String verificationToken,
-  ) async {
+  void _showIssued(TransferOutcome outcome) {
     if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text(
-          'تم إنشاء الحوالة التجريبية',
-          textAlign: TextAlign.center,
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => TransferDetailsScreen.fromOutcome(
+          outcome,
+          service: _transferService,
         ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'غير صالحة للصرف حتى ربط Backend',
-                style: TextStyle(
-                  color: Colors.redAccent,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 10),
-              SelectableText(
-                record.number,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 10),
-              QrImageView(
-                data: _qrPayload(record, verificationToken),
-                size: 155,
-                backgroundColor: Colors.white,
-              ),
-              const SizedBox(height: 12),
-              _confirmLine('المرسل', record.sender),
-              _confirmLine('المستفيد', record.recipient),
-              _confirmLine('فرع الاستلام', record.receivingBranchName ?? '-'),
-              _confirmLine(
-                'المبلغ',
-                '${record.amount.toStringAsFixed(2)} ${record.currency}',
-              ),
-              _confirmLine(
-                'العمولة',
-                '${record.fee.toStringAsFixed(2)} ${record.currency}',
-              ),
-              _confirmLine(
-                'الإجمالي',
-                '${record.total.toStringAsFixed(2)} ${record.currency}',
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'QR يحتوي رمز تحقق تجريبياً فقط، دون بيانات شخصية.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('إغلاق'),
-          ),
-          ElevatedButton.icon(
-            onPressed: () async {
-              Navigator.pop(dialogContext);
-              await _printTransfer(record, verificationToken);
-            },
-            icon: const Icon(Icons.print_outlined),
-            label: const Text('حفظ وطباعة'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _gold,
-              foregroundColor: _navy,
-            ),
-          ),
-        ],
       ),
     );
-    if (mounted) Navigator.pop(context);
   }
 
   Widget _confirmLine(String label, String value) => Padding(
@@ -572,232 +450,274 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FB),
+      backgroundColor: context.colors.background,
       appBar: AppBar(
         title: const Text(
           'إصدار حوالة',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
-        backgroundColor: _navy,
+        backgroundColor: context.colors.bar,
         foregroundColor: Colors.white,
       ),
       body: Form(
         key: formKey,
-        child: ListView(
+        // Not a lazy list: the pending card must stay alive while scrolled away.
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
-          children: [
-            const Text(
-              'بيانات المرسل',
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                color: _navy,
-                fontSize: 17,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-
-            const SizedBox(height: 12),
-
-            // اختيار المرسل المسجل
-            field(
-              'اسم المرسل (زبون مسجل)',
-              sender,
-              hint: 'اختيار زبون من قاعدة البيانات',
-              readOnly: true,
-              onTap: _selectSender,
-            ),
-
-            field(
-              'مدينة المرسل',
-              senderCity,
-              hint: 'تُملأ من بيانات الزبون',
-              readOnly: true,
-            ),
-
-            const Text(
-              'بيانات المستفيد',
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                color: _navy,
-                fontSize: 17,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-
-            const SizedBox(height: 12),
-
-            field('اسم المستفيد', recipient, hint: 'أدخل اسم المستفيد'),
-
-            field('مدينة المستفيد', recipientCity, hint: 'أدخل مدينة المستفيد'),
-
-            field(
-              'هاتف المستفيد',
-              recipientPhone,
-              hint: 'أدخل رقم الهاتف',
-              type: TextInputType.phone,
-            ),
-
-            const Text(
-              'فرع الاستلام',
-              textAlign: TextAlign.right,
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 7),
-            if (_branchesLoading) const LinearProgressIndicator(),
-            if (_branchLoadError != null)
-              ListTile(
-                title: Text(
-                  _branchLoadError!,
-                  textDirection: TextDirection.rtl,
-                ),
-                trailing: IconButton(
-                  onPressed: _loadBranches,
-                  icon: const Icon(Icons.refresh),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PendingTransfersCard(
+                service: _transferService,
+                filter: (operation) =>
+                    operation.type == TransferOperationType.create,
+                onSettled: _showIssued,
+                onChanged: (operations) => setState(
+                  () => _blocked = operations == null || operations.isNotEmpty,
                 ),
               ),
-            ValueListenableBuilder<List<BranchRecord>>(
-              valueListenable: BranchDirectory.records,
-              builder: (context, branches, _) {
-                final activeBranches = branches
-                    .where((branch) => branch.active)
-                    .toList();
-                return DropdownButtonFormField<int>(
-                  initialValue: receivingBranchId,
-                  isExpanded: true,
-                  decoration: decoration('اختر الفرع الذي سيستلم منه المستفيد'),
-                  items: activeBranches
-                      .map(
-                        (branch) => DropdownMenuItem<int>(
-                          value: branch.id,
-                          child: Text(branch.name, textAlign: TextAlign.right),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (value) =>
-                      setState(() => receivingBranchId = value),
-                  validator: (value) =>
-                      value == null || !activeBranches.any((b) => b.id == value)
-                      ? 'يجب تحديد فرع استلام نشط'
-                      : null,
-                );
-              },
-            ),
-            const SizedBox(height: 17),
-            const Text(
-              'تُحمّل الفروع النشطة من Backend. اختيار الفرع لا يمنع الصرف من فرع آخر مخوّل.',
-              textAlign: TextAlign.right,
-              style: TextStyle(fontSize: 11, color: Colors.grey),
-            ),
-            const SizedBox(height: 17),
-
-            const Text(
-              'تفاصيل الحوالة',
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                color: _navy,
-                fontSize: 17,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-
-            const SizedBox(height: 12),
-
-            DropdownButtonFormField<String>(
-              initialValue: currency,
-              decoration: decoration('العملة'),
-              items: demoCurrencies.map((c) {
-                return DropdownMenuItem<String>(value: c, child: Text(c));
-              }).toList(),
-              onChanged: (value) {
-                if (value != null) {
-                  setState(() {
-                    currency = value;
-                  });
-                }
-              },
-            ),
-
-            const SizedBox(height: 17),
-
-            field(
-              'المبلغ',
-              amount,
-              hint: '0.00',
-              type: const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [
-                FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                TextInputFormatter.withFunction(
-                  (oldValue, newValue) =>
-                      RegExp(r'^\d*(?:\.\d{0,2})?$').hasMatch(newValue.text)
-                      ? newValue
-                      : oldValue,
+              Text(
+                'بيانات المرسل',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  color: context.colors.ink,
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
                 ),
-              ],
-              validator: (value) {
-                final parsed = double.tryParse((value ?? '').trim());
-                return parsed == null || parsed <= 0 || !parsed.isFinite
-                    ? 'أدخل مبلغاً صحيحاً أكبر من صفر'
-                    : null;
-              },
-            ),
-
-            field(
-              'ملاحظات (اختياري)',
-              notes,
-              hint: 'أدخل ملاحظات',
-              required: false,
-            ),
-
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
               ),
-              child: Column(
-                children: [
-                  _line('المبلغ', enteredAmount.toStringAsFixed(2)),
-                  _line('العمولة التجريبية', fee.toStringAsFixed(2)),
-                  const Divider(),
-                  _line(
-                    'الإجمالي $currency',
-                    (enteredAmount + fee).toStringAsFixed(2),
-                    bold: true,
+
+              const SizedBox(height: 12),
+
+              // اختيار المرسل المسجل
+              field(
+                'اسم المرسل (زبون مسجل)',
+                sender,
+                hint: 'اختيار زبون من قاعدة البيانات',
+                readOnly: true,
+                onTap: _selectSender,
+              ),
+
+              field(
+                'مدينة المرسل',
+                senderCity,
+                hint: 'تُملأ من بيانات الزبون',
+                readOnly: true,
+                required: false,
+              ),
+
+              Text(
+                'بيانات المستفيد',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  color: context.colors.ink,
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              field(
+                'اسم المستفيد',
+                recipient,
+                hint: 'اختيار مستفيد مسجل لهذا الزبون',
+                readOnly: true,
+                onTap: _selectBeneficiary,
+              ),
+
+              field(
+                'مدينة المستفيد',
+                recipientCity,
+                hint: 'تُملأ من بيانات المستفيد',
+                readOnly: true,
+                required: false,
+              ),
+
+              field(
+                'هاتف المستفيد',
+                recipientPhone,
+                hint: 'يُملأ من بيانات المستفيد',
+                readOnly: true,
+                required: false,
+              ),
+
+              const Text(
+                'فرع الاستلام',
+                textAlign: TextAlign.right,
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 7),
+              if (_branchesLoading) const LinearProgressIndicator(),
+              if (_branchLoadError != null)
+                ListTile(
+                  title: Text(
+                    _branchLoadError!,
+                    textDirection: TextDirection.rtl,
                   ),
+                  trailing: IconButton(
+                    onPressed: _loadBranches,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                ),
+              ValueListenableBuilder<List<BranchRecord>>(
+                valueListenable: BranchDirectory.records,
+                builder: (context, branches, _) {
+                  final activeBranches = branches
+                      .where((branch) => branch.active)
+                      .toList();
+                  return DropdownButtonFormField<int>(
+                    initialValue: receivingBranchId,
+                    isExpanded: true,
+                    decoration: decoration(
+                      'اختر الفرع الذي سيستلم منه المستفيد',
+                    ),
+                    items: activeBranches
+                        .map(
+                          (branch) => DropdownMenuItem<int>(
+                            value: branch.id,
+                            child: Text(
+                              branch.name,
+                              textAlign: TextAlign.right,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (value) =>
+                        setState(() => receivingBranchId = value),
+                    validator: (value) =>
+                        value == null ||
+                            !activeBranches.any((b) => b.id == value)
+                        ? 'يجب تحديد فرع استلام نشط'
+                        : null,
+                  );
+                },
+              ),
+              const SizedBox(height: 17),
+              Text(
+                'تُحمّل الفروع النشطة من Backend. اختيار الفرع لا يمنع الصرف من فرع آخر مخوّل.',
+                textAlign: TextAlign.right,
+                style: TextStyle(fontSize: 11, color: context.colors.muted),
+              ),
+              const SizedBox(height: 17),
+
+              Text(
+                'تفاصيل الحوالة',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  color: context.colors.ink,
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              if (_currencyLoadError != null)
+                ListTile(
+                  title: Text(
+                    _currencyLoadError!,
+                    textDirection: TextDirection.rtl,
+                  ),
+                  trailing: IconButton(
+                    onPressed: _loadCurrencies,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                ),
+              DropdownButtonFormField<int>(
+                // Rebuilt once the currencies arrive to pick up the default.
+                key: ValueKey('currency-${_currencies.length}'),
+                initialValue: _currencyId,
+                isExpanded: true,
+                decoration: decoration('العملة'),
+                items: [
+                  for (final currency in _currencies)
+                    DropdownMenuItem<int>(
+                      value: currency.id,
+                      enabled: currency.available,
+                      child: Text(
+                        currency.available
+                            ? currency.code
+                            : '${currency.code} (غير مفعّلة محاسبياً)',
+                        style: currency.available
+                            ? null
+                            : TextStyle(color: context.colors.muted),
+                      ),
+                    ),
                 ],
+                onChanged: (value) => setState(() => _currencyId = value),
+                validator: (value) => value == null ? 'اختر العملة' : null,
               ),
-            ),
 
-            const SizedBox(height: 10),
+              const SizedBox(height: 17),
 
-            const Text(
-              'العمولات والعملات حالياً تجريبية؛ '
-              'المدير يحددها لاحقاً من النظام.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.black54, fontSize: 12),
-            ),
+              _moneyField(
+                'المبلغ',
+                amount,
+                (cents) => cents <= 0 ? 'أدخل مبلغاً صحيحاً أكبر من صفر' : null,
+              ),
 
-            const SizedBox(height: 20),
+              _moneyField('العمولة', fee, (_) => null),
 
-            SizedBox(
-              height: 52,
-              child: ElevatedButton(
-                onPressed: _submitting ? null : submit,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _gold,
-                  foregroundColor: Colors.black,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: context.colors.surface,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  children: [
+                    _line('المبلغ', formatCents(_amountCents)),
+                    _line('العمولة', formatCents(_feeCents)),
+                    const Divider(),
+                    _line(
+                      'الإجمالي $_currencyCode',
+                      formatCents(_amountCents + _feeCents),
+                      bold: true,
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 10),
+
+              Text(
+                'يدخل الموظف العمولة يدوياً؛ لا توجد تعرفة عمولات في النظام بعد.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: context.colors.muted, fontSize: 12),
+              ),
+
+              const SizedBox(height: 20),
+
+              SizedBox(
+                height: 52,
+                child: ElevatedButton(
+                  key: const ValueKey('issue-button'),
+                  onPressed: _submitting || _blocked ? null : submit,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.gold,
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                   ),
-                ),
-                child: const Text(
-                  'إصدار الحوالة',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+                  child: _submitting
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text(
+                          'إصدار الحوالة',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 17,
+                          ),
+                        ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -825,4 +745,107 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
       ),
     );
   }
+}
+
+class _NewBeneficiaryDialog extends StatefulWidget {
+  const _NewBeneficiaryDialog({
+    required this.service,
+    required this.customerId,
+  });
+
+  final CustomerService service;
+  final int customerId;
+
+  @override
+  State<_NewBeneficiaryDialog> createState() => _NewBeneficiaryDialogState();
+}
+
+class _NewBeneficiaryDialogState extends State<_NewBeneficiaryDialog> {
+  final _form = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  final _city = TextEditingController();
+  final _phone = TextEditingController();
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _city.dispose();
+    _phone.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final values = [_name, _city, _phone].map((c) => c.text.trim()).toList();
+    if (values[0].isEmpty || values[1].isEmpty) {
+      setState(() => _error = 'اسم المستفيد والمدينة مطلوبان.');
+      return;
+    }
+    if (!_form.currentState!.validate()) {
+      setState(() => _error = null);
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final created = await widget.service.createBeneficiary(
+        widget.customerId,
+        {
+          'full_name_ar': values[0],
+          'city': values[1],
+          'phone': values[2].isEmpty ? null : values[2],
+        },
+      );
+      if (mounted) Navigator.pop(context, created);
+    } on ApiClientException catch (error) {
+      if (mounted) setState(() => _error = describeApiError(error));
+    } catch (error) {
+      if (mounted) setState(() => _error = errorMessage(error));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('مستفيد جديد'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _name,
+            decoration: const InputDecoration(labelText: 'اسم المستفيد'),
+          ),
+          TextField(
+            controller: _city,
+            decoration: const InputDecoration(labelText: 'المدينة'),
+          ),
+          Form(
+            key: _form,
+            child: PhoneNumberField(
+              controller: _phone,
+              required: false,
+              decoration: const InputDecoration(
+                labelText: 'رقم المحمول (اختياري)',
+              ),
+            ),
+          ),
+          if (_error != null)
+            Text(_error!, style: TextStyle(color: context.colors.danger)),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _saving ? null : () => Navigator.pop(context),
+        child: const Text('إلغاء'),
+      ),
+      TextButton(onPressed: _saving ? null : _save, child: const Text('حفظ')),
+    ],
+  );
 }

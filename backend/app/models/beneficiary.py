@@ -1,6 +1,6 @@
 ﻿from datetime import datetime
 
-from sqlalchemy import Integer, String, DateTime, ForeignKey, func
+from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -8,6 +8,12 @@ from app.db.base import Base
 
 class Beneficiary(Base):
     __tablename__ = "beneficiaries"
+    __table_args__ = (
+        # The target of the composite key of transactions.
+        UniqueConstraint(
+            "beneficiary_id", "customer_id", name="uq_beneficiaries_id_customer"
+        ),
+    )
 
     beneficiary_id: Mapped[int] = mapped_column(
         Integer,

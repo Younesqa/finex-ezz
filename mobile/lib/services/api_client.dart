@@ -17,8 +17,11 @@ sealed class ApiClientException implements Exception {
   String toString() => message;
 }
 
+/// HTTP 422. [responseBody] holds the server's reasons for the caller to read;
+/// [message] never contains it, because messages end up in logs and on screens.
 class ValidationError extends ApiClientException {
-  const ValidationError(String message, String? responseBody) : super(message, responseBody);
+  const ValidationError(String? responseBody)
+    : super('The server rejected the submitted data (HTTP 422).', responseBody);
 }
 
 class SessionExpired extends ApiClientException {
@@ -38,8 +41,10 @@ class Unauthorized extends ApiClientException {
   const Unauthorized() : super('The request remains unauthorized.');
 }
 
+/// HTTP 403. [responseBody] holds the server's reason, as for [ValidationError].
 class Forbidden extends ApiClientException {
-  const Forbidden() : super('The request is forbidden.');
+  const Forbidden([String? responseBody])
+    : super('The request is forbidden.', responseBody);
 }
 
 class ApiClient {
@@ -113,7 +118,7 @@ class ApiClient {
       body,
       effectiveTimeout,
     );
-    if (response.statusCode == 403) throw const Forbidden();
+    if (response.statusCode == 403) throw Forbidden(response.body);
     if (response.statusCode != 401) return response;
 
     // A different request may already have rotated the token while this
@@ -173,9 +178,9 @@ class ApiClient {
 
   http.Response _checkRetriedResponse(http.Response response) {
     if (response.statusCode == 401) throw const Unauthorized();
-    if (response.statusCode == 403) throw const Forbidden();
+    if (response.statusCode == 403) throw Forbidden(response.body);
     if (response.statusCode == 422) {
-      throw ValidationError('Validation failed: ${response.body}', response.body);
+      throw ValidationError(response.body);
     }
     return response;
   }
@@ -201,11 +206,8 @@ class ApiClient {
           .send(request)
           .then(http.Response.fromStream)
           .timeout(requestTimeout);
-      print('[API Client] Response status: ${response.statusCode}');
-      if (response.statusCode == 422) {
-        print('[API Client] 422 Response body: ${response.body}');
-        throw ValidationError('Validation failed: ${response.body}', response.body);
-      }
+      _log('$method ${uri.path} -> ${response.statusCode}');
+      if (response.statusCode == 422) throw ValidationError(response.body);
       return response;
     } on TimeoutException {
       throw const TimeoutError();
@@ -220,21 +222,29 @@ class ApiClient {
     if (body == null) return;
     if (body is String) {
       request.body = body;
-      print('[API Client] Sending string body, length: ${body.length}');
       return;
     }
     if (body is List<int>) {
       request.bodyBytes = body;
-      print('[API Client] Sending bytes body, length: ${body.length}');
       return;
     }
 
     final encoded = jsonEncode(body);
-    request.body = encoded;
-    print('[API Client] Sending JSON body, length: ${encoded.length}');
+    // Set the type first: assigning the body would default it to text/plain.
     if (!_hasHeader(request.headers, 'content-type')) {
       request.headers['content-type'] = 'application/json; charset=utf-8';
     }
+    request.body = encoded;
+  }
+
+  /// Debug builds only. Never pass bodies, headers or tokens: they carry
+  /// passwords and credentials.
+  static void _log(String line) {
+    assert(() {
+      // ignore: avoid_print
+      print('[API Client] $line');
+      return true;
+    }());
   }
 
   bool _hasHeader(Map<String, String> headers, String name) =>

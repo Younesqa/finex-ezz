@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -30,6 +30,17 @@ class BranchesApiTests(unittest.TestCase):
             poolclass=StaticPool,
         )
 
+        # SQLite stand-in for the PostgreSQL function of the same name.
+        @event.listens_for(cls.engine, "connect")
+        def add_database_function(connection, _):
+            connection.create_function(
+                "finex_api_branch_has_cash", 1,
+                lambda branch_id: connection.execute(
+                    "SELECT EXISTS (SELECT 1 FROM cashboxes"
+                    " WHERE branch_id = ? AND balance <> 0)", (branch_id,)
+                ).fetchone()[0],
+            )
+
         cls.SessionLocal = sessionmaker(bind=cls.engine, expire_on_commit=False)
 
     @classmethod
@@ -45,7 +56,7 @@ class BranchesApiTests(unittest.TestCase):
         self.branch = Branch(
             branch_name="Branch One",
             location="Main Street",
-            phone="+970590000001",
+            phone="0590000001",
         )
         self.db.add(self.branch)
         self.db.flush()
@@ -85,7 +96,7 @@ class BranchesApiTests(unittest.TestCase):
             json={
                 "branch_name": "  Branch Two ",
                 "location": "  West Road ",
-                "phone": "+970590000002",
+                "phone": "0590000002",
                 "email": "west@example.com",
             },
         )
@@ -109,10 +120,10 @@ class BranchesApiTests(unittest.TestCase):
 
         updated = self.client.patch(
             f"/api/branches/{created['branch_id']}",
-            json={"phone": "+970590000003", "email": None},
+            json={"phone": "0590000003", "email": None},
         )
         self.assertEqual(updated.status_code, 200, updated.text)
-        self.assertEqual(updated.json()["phone"], "+970590000003")
+        self.assertEqual(updated.json()["phone"], "0590000003")
         self.assertIsNone(updated.json()["email"])
 
         events = self.db.scalars(
@@ -132,10 +143,19 @@ class BranchesApiTests(unittest.TestCase):
                 "branch_id": 999,
                 "branch_name": "Invalid",
                 "location": "Somewhere",
-                "phone": "123456",
+                "phone": "0591234567",
             },
         )
         self.assertEqual(response.status_code, 422)
+
+    def test_branch_status_change_returns_updated_branch(self):
+        for is_active in (False, True):
+            response = self.client.patch(
+                f"/api/branches/{self.branch.branch_id}/status",
+                json={"is_active": is_active},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["is_active"], is_active)
 
     def test_branch_cannot_be_deactivated_with_unsettled_cashbox(self):
         self.db.add(
@@ -210,7 +230,7 @@ class BranchesApiTests(unittest.TestCase):
             json={
                 "branch_name": "Forbidden",
                 "location": "Somewhere",
-                "phone": "123456",
+                "phone": "0591234567",
             },
         )
         self.assertEqual(response.status_code, 403)

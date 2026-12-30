@@ -7,6 +7,7 @@ from app.core.security import (
     create_access_token,
     hash_password,
 )
+from app.core.db_actor import API_ITSELF, act_as
 from app.core.permissions import user_permissions
 from app.core.tokens import (
     SESSION_MAX_AGE_DAYS,
@@ -47,6 +48,7 @@ def authenticate_user(
     username = username.strip()
     username_hash = hash_username(username)
     now = datetime.now(timezone.utc)
+    act_as(db, API_ITSELF)
     lock_rate_limit_keys(db, username_hash, ip_address)
 
     if is_rate_limited(
@@ -92,6 +94,9 @@ def authenticate_user(
         raise AuthenticationError("Invalid username or password")
 
     try:
+        # The password is right: only now may this transaction act for the user.
+        act_as(db, user.user_id)
+
         # Create a new session for this login.
         session = create_auth_session(
             db=db,

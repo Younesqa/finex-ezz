@@ -19,9 +19,20 @@ PERMISSION_FIELDS = {
     "manage_customers": "can_manage_customers",
 }
 
+# Held by every employee, whatever the account stores: buying and selling currency, and
+# everything that a manager does with customers, for those of the own branch.
+EMPLOYEE_PERMISSIONS = frozenset(
+    {
+        "trade_currency",
+        "view_customers",
+        "manage_customers",
+        "view_customer_documents",
+    }
+)
+
 
 def has_permission(user: User, permission: str) -> bool:
-    if user.role == "manager":
+    if user.role == "manager" or permission in EMPLOYEE_PERMISSIONS:
         return True
     field = PERMISSION_FIELDS.get(permission)
     if field is None:
@@ -66,6 +77,20 @@ def require_permission(permission: str):
                     "You do not have permission to "
                     f"{permission.replace('_', ' ')}"
                 ),
+            )
+        return current_user
+
+    return permission_checker
+
+
+def require_any_permission(*permissions: str):
+    def permission_checker(
+        current_user: User = Depends(get_current_user),
+    ) -> User:
+        if not any(has_permission(current_user, name) for name in permissions):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to access this resource",
             )
         return current_user
 

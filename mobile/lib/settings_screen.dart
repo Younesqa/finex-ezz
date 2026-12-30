@@ -1,117 +1,144 @@
 import 'package:flutter/material.dart';
+
+import 'app_theme.dart';
+import 'attendance_display_devices_screen.dart';
+import 'branches_screen.dart';
 import 'session_context.dart';
-import 'system_settings_screen.dart';
+import 'users_screen.dart';
 
-const _navy = Color(0xFF001329);
-
-/// Personal settings UI. Account changes require authenticated backend APIs.
-class SettingsScreen extends StatefulWidget {
+/// The account in use, the theme of this device, and what this user may set up
+/// on the server.
+class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
-
-  @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
-}
-
-class _SettingsScreenState extends State<SettingsScreen> {
-  String _language = 'العربية';
-  bool _darkMode = false;
-  bool _notifications = true;
-
-  void _backendNotice() {
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-      content: Text('هذه الوظيفة تحتاج ربط Backend آمن قبل تفعيل التعديل والحفظ.'),
-    ));
-  }
-
-  Widget _tile(IconData icon, String title, {String? subtitle, VoidCallback? onTap}) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 9),
-      child: ListTile(
-        leading: Icon(icon, color: _navy),
-        title: Text(title, textAlign: TextAlign.right),
-        subtitle: subtitle == null ? null : Text(subtitle, textAlign: TextAlign.right),
-        trailing: const Icon(Icons.chevron_left),
-        onTap: onTap ?? _backendNotice,
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
     final manager = FinExSession.isManager;
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FB),
-      appBar: AppBar(
-        backgroundColor: _navy,
-        foregroundColor: Colors.white,
-        centerTitle: true,
-        title: const Text('الإعدادات'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(14),
-        children: [
-          Card(
-            color: const Color(0xFFFFF5D7),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(
-                'واجهة إعدادات تجريبية. بيانات الحساب والشركة وتغيير كلمة المرور لا تُحفظ قبل ربط Backend. خيارات العرض أدناه محلية لهذه الشاشة فقط.',
-                textAlign: TextAlign.right,
+    final entries = <(IconData, String, String, Widget Function())>[
+      // GET/POST /api/users: require_permission("manage_users").
+      if (FinExSession.hasPermission('manage_users'))
+        (
+          Icons.people_outline,
+          'إدارة الموظفين والمستخدمين',
+          'إضافة موظف وتعديل بياناته وصلاحياته',
+          () => const UsersScreen(),
+        ),
+      if (FinExSession.hasPermission('manage_branches'))
+        (
+          Icons.store_outlined,
+          'إدارة الفروع',
+          'إضافة فرع وتعديل بياناته وحالته',
+          () => const BranchesScreen(),
+        ),
+      if (manager)
+        (
+          Icons.qr_code_2,
+          'أجهزة عرض رمز الحضور',
+          'تسجيل الشاشات التي تعرض رمز QR وإلغاؤها',
+          () => const AttendanceDisplayDevicesScreen(),
+        ),
+    ];
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: context.colors.background,
+        appBar: AppBar(
+          backgroundColor: context.colors.bar,
+          foregroundColor: Colors.white,
+          centerTitle: true,
+          title: const Text('الإعدادات'),
+        ),
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              color: context.colors.surface,
+              child: ListTile(
+                leading: Icon(Icons.account_circle, color: context.colors.ink),
+                title: Text(FinExSession.username ?? 'غير محدد'),
+                subtitle: Text(
+                  '${manager ? 'مدير' : 'موظف'} — الفرع: '
+                  '${FinExSession.branchName ?? 'غير محدد'}',
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          const Text('الإعدادات الشخصية', textAlign: TextAlign.right,
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          _tile(Icons.person_outline, 'الملف الشخصي',
-              subtitle: 'المستخدم: ${FinExSession.username ?? 'غير محدد'} | الفرع: ${FinExSession.branchName ?? 'غير محدد'}'),
-          _tile(Icons.lock_outline, 'تغيير كلمة المرور',
-              subtitle: 'تتطلب التحقق من كلمة المرور الحالية'),
-          Card(child: ListTile(
-            leading: const Icon(Icons.language, color: _navy),
-            title: const Text('اللغة', textAlign: TextAlign.right),
-            trailing: DropdownButton<String>(
-              value: _language,
-              items: ['العربية', 'English'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-              onChanged: (v) {
-                if (v == null) return;
-                setState(() => _language = v);
-                _backendNotice();
-              },
-            ),
-          )),
-          Card(child: SwitchListTile(
-            secondary: const Icon(Icons.dark_mode_outlined, color: _navy),
-            title: const Text('الوضع الداكن', textAlign: TextAlign.right),
-            value: _darkMode,
-            onChanged: (v) { setState(() => _darkMode = v); _backendNotice(); },
-          )),
-          Card(child: SwitchListTile(
-            secondary: const Icon(Icons.notifications_outlined, color: _navy),
-            title: const Text('تفضيلات الإشعارات', textAlign: TextAlign.right),
-            value: _notifications,
-            onChanged: (v) { setState(() => _notifications = v); _backendNotice(); },
-          )),
-          if (manager) ...[
-            const SizedBox(height: 18),
-            const Text('إعدادات الشركة — المدير فقط', textAlign: TextAlign.right,
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            _tile(Icons.business_outlined, 'معلومات الشركة والشعار',
-                subtitle: 'الاسم بالعربي والإنجليزي والعنوان والاتصال',
-                onTap: () => Navigator.push(context, MaterialPageRoute(
-                  builder: (_) => const SystemSettingsScreen()))),
-            _tile(Icons.print_outlined, 'إعدادات الطباعة والمستندات',
-                subtitle: 'A4 / 80mm وترويسة الإيصالات',
-                onTap: () => Navigator.push(context, MaterialPageRoute(
-                  builder: (_) => const SystemSettingsScreen()))),
+            const SizedBox(height: 12),
+            const _ThemeCard(),
+            const SizedBox(height: 12),
+            for (final (icon, title, subtitle, open) in entries)
+              Card(
+                color: context.colors.surface,
+                child: ListTile(
+                  leading: Icon(icon, color: context.colors.ink),
+                  title: Text(
+                    title,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Text(subtitle),
+                  trailing: const Icon(Icons.chevron_left),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(builder: (_) => open()),
+                  ),
+                ),
+              ),
           ],
-          const SizedBox(height: 12),
-          const Text('لتسجيل الخروج من الحساب استخدم زر «تسجيل الخروج» في القائمة الجانبية.\nتسجيل الخروج من التطبيق لا ينهي الدوام.',
-              textAlign: TextAlign.center, style: TextStyle(color: Colors.black54)),
-        ],
+        ),
       ),
     );
   }
+}
+
+class _ThemeCard extends StatelessWidget {
+  const _ThemeCard();
+
+  Future<void> _choose(BuildContext context, ThemeMode mode) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (await ThemeChoice.choose(mode)) return;
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('تغيّرت السمة الآن، لكن تعذر حفظها على هذا الجهاز.'),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Card(
+    color: context.colors.surface,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.palette_outlined, color: context.colors.ink),
+              const SizedBox(width: 16),
+              const Text('السمة', style: TextStyle(fontWeight: FontWeight.bold)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ValueListenableBuilder(
+            valueListenable: ThemeChoice.mode,
+            builder: (context, mode, _) => SegmentedButton<ThemeMode>(
+              segments: const [
+                ButtonSegment(
+                  value: ThemeMode.light,
+                  icon: Icon(Icons.light_mode_outlined),
+                  label: Text('فاتح'),
+                ),
+                ButtonSegment(
+                  value: ThemeMode.dark,
+                  icon: Icon(Icons.dark_mode_outlined),
+                  label: Text('داكن'),
+                ),
+              ],
+              selected: {mode},
+              onSelectionChanged: (chosen) => _choose(context, chosen.single),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }

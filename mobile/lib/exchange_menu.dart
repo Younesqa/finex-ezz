@@ -1,5 +1,6 @@
 
 import 'package:flutter/material.dart';
+import 'app_theme.dart';
 import 'exchange_screen.dart';
 
 class ExchangeMenu extends StatelessWidget {
@@ -7,15 +8,13 @@ class ExchangeMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const navy = Color(0xFF001329);
-    const gold = Color(0xFFFFB900);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FB),
+      backgroundColor: context.colors.background,
       appBar: AppBar(
         title: const Text('شراء / بيع العملات'),
         centerTitle: true,
-        backgroundColor: navy,
+        backgroundColor: context.colors.bar,
         foregroundColor: Colors.white,
       ),
       body: Padding(
@@ -23,28 +22,28 @@ class ExchangeMenu extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Icon(
+            Icon(
               Icons.currency_exchange,
               size: 65,
-              color: gold,
+              color: context.colors.goldInk,
             ),
             const SizedBox(height: 20),
-            const Text(
+            Text(
               'اختر نوع التعامل',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.bold,
-                color: navy,
+                color: context.colors.ink,
               ),
             ),
             const SizedBox(height: 30),
 
             Card(
               child: ListTile(
-                leading: const Icon(
+                leading: Icon(
                   Icons.flash_on,
-                  color: Colors.green,
+                  color: context.colors.success,
                   size: 32,
                 ),
                 title: const Text('تعاملات سريعة'),
@@ -66,9 +65,9 @@ class ExchangeMenu extends StatelessWidget {
 
             Card(
               child: ListTile(
-                leading: const Icon(
+                leading: Icon(
                   Icons.account_balance_wallet,
-                  color: gold,
+                  color: context.colors.goldInk,
                   size: 32,
                 ),
                 title: const Text('تعاملات نقدية'),

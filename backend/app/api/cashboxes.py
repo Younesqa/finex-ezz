@@ -1,48 +1,77 @@
-from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from datetime import datetime
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
-from app.core.permissions import require_permission
+
+from app.core.dependencies import get_current_user
+from app.core.permissions import require_manager, require_permission
 from app.db.session import get_db
-from app.models.cashbox import Cashbox
-from app.models.currency import Currency
+from app.models.user import User
 from app.schemas.cashbox import (
-    OwnerCapitalDepositRequest,
     CashboxMovementResponse,
+    CashboxStatement,
+    EmployeeCashbox,
+    OwnerCapitalDepositRequest,
 )
+from app.services import cashbox_service as service
 from app.services.cashbox_service import deposit_owner_capital
 
 router = APIRouter(tags=["Cashboxes"])
 
 
-@router.get("/cashboxes/balances")
-def get_cashbox_balances(
+def _cashbox_not_found() -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, "Cashbox not found")
+
+
+@router.get("/cashboxes/balances", response_model=EmployeeCashbox)
+def get_my_cashbox(
     db: Session = Depends(get_db),
-    current_user=Depends(require_permission("manage_cashboxes")),
+    current_user: User = Depends(get_current_user),
 ):
-    statement = (
-        select(
-            Cashbox.cashbox_id,
-            Cashbox.currency_id,
-            Currency.currency_code,
-            Currency.currency_name,
-            Currency.currency_symbol,
-            Cashbox.balance,
-        )
-        .join(Currency, Cashbox.currency_id == Currency.currency_id)
-        .where(
-            Cashbox.branch_id == current_user.branch_id,
-            Cashbox.is_active.is_(True),
-            Currency.is_active.is_(True),
-        )
-        .order_by(Currency.exchange_priority)
+    """The signed-in employee's own cashbox."""
+    cashboxes = service.list_employee_cashboxes(db, actor_id=current_user.user_id)
+    if not cashboxes:
+        raise _cashbox_not_found()
+    return cashboxes[0]
+
+
+@router.get("/cashboxes/employees", response_model=list[EmployeeCashbox])
+def list_employee_cashboxes(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_manager),
+):
+    """Cashboxes of the employees in the manager's own branch."""
+    return service.list_employee_cashboxes(
+        db, actor_id=current_user.user_id, whole_branch=True
     )
 
-    results = db.execute(statement).mappings().all()
 
-    return {
-        "branch_id": current_user.branch_id,
-        "balances": [dict(row) for row in results],
-    }
+@router.get("/cashboxes/statement", response_model=CashboxStatement)
+def get_cashbox_statement(
+    user_id: int | None = Query(default=None, gt=0),
+    currency_code: Literal["USD", "ILS", "JOD", "EUR"] | None = None,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Own movements, or for a manager those of an employee in the same branch."""
+    statement = service.get_cashbox_statement(
+        db,
+        actor_id=current_user.user_id,
+        user_id=user_id or current_user.user_id,
+        currency_code=currency_code,
+        created_from=created_from,
+        created_to=created_to,
+        skip=skip,
+        limit=limit,
+    )
+    if statement is None:
+        raise _cashbox_not_found()
+    return statement
 
 
 @router.post(

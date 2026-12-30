@@ -10,6 +10,8 @@ engine = create_engine(
     pool_pre_ping=True,
     pool_size=5,
     max_overflow=10,
+    # Errors go to the log. Without this they would carry names, documents and hashes.
+    hide_parameters=True,
 )
 
 SessionLocal = sessionmaker(

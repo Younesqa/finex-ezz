@@ -5,6 +5,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.customer import CustomerDocumentExtractionRequest
+from app.schemas.phone import MobilePhone
+
 
 _USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]{3,100}$")
 _IDENTITY_PATTERN = re.compile(r"^[0-9]{9}$")
@@ -16,7 +19,7 @@ class UserCreate(BaseModel):
     full_name_en: str | None = Field(default=None, max_length=150)
     identity_number: str = Field(min_length=9, max_length=9)
     id_image_base64: str = Field(min_length=1, max_length=7_000_000)
-    phone: str = Field(min_length=1, max_length=20)
+    phone: MobilePhone
     address: str = Field(min_length=1, max_length=1000)
     branch_id: int = Field(gt=0)
     role: Literal["manager", "employee"] = "employee"
@@ -47,7 +50,7 @@ class UserCreate(BaseModel):
             raise ValueError("Arabic full name must contain Arabic characters")
         return value
 
-    @field_validator("phone", "address", "username")
+    @field_validator("address", "username")
     @classmethod
     def trim_text(cls, value: str | None) -> str | None:
         if value is None:
@@ -82,12 +85,17 @@ class UserCreate(BaseModel):
         return value
 
 
+class EmployeeDocumentExtractionRequest(CustomerDocumentExtractionRequest):
+    # Employees are identified by the 9-digit Palestinian ID only.
+    document_type: Literal["palestinian_id"] = "palestinian_id"
+
+
 class UserUpdate(BaseModel):
     full_name_ar: str | None = Field(default=None, min_length=1, max_length=150)
     full_name_en: str | None = Field(default=None, max_length=150)
     identity_number: str | None = Field(default=None, min_length=9, max_length=9)
     id_image_base64: str | None = Field(default=None, max_length=7_000_000)
-    phone: str | None = Field(default=None, min_length=1, max_length=20)
+    phone: MobilePhone | None = None
     address: str | None = Field(default=None, min_length=1, max_length=1000)
     branch_id: int | None = Field(default=None, gt=0)
     role: Literal["manager", "employee"] | None = None
@@ -107,7 +115,6 @@ class UserUpdate(BaseModel):
 
     @field_validator(
         "identity_number",
-        "phone",
         "address",
         "username",
     )

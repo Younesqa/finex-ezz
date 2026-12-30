@@ -4,10 +4,18 @@ from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic_core import PydanticCustomError
+
+from app.schemas.phone import MobilePhone
 
 
 DocumentType = Literal["palestinian_id", "passport", "other"]
 CustomerStatus = Literal["regular", "occasional", "walk_in", "former"]
+
+
+def normalize_document_number(document_number: str) -> str:
+    """The form that is stored and compared, so that one identity has one spelling."""
+    return document_number.strip().upper()
 
 
 def validate_document(document_type: str, document_number: str) -> None:
@@ -33,7 +41,7 @@ class CustomerCreate(BaseModel):
     full_name_en: str | None = Field(default=None, max_length=200)
     street: str | None = Field(default=None, max_length=200)
     city: str | None = Field(default=None, max_length=100)
-    phone: str = Field(min_length=1, max_length=30)
+    phone: MobilePhone
     country: str = Field(default="Palestine", max_length=100)
     work_sector: str | None = Field(default=None, max_length=150)
     profession: str | None = Field(default=None, max_length=150)
@@ -51,10 +59,6 @@ class CustomerCreate(BaseModel):
             raise ValueError("Arabic customer name cannot be empty")
         if not re.search(r"[\u0600-\u06ff]", self.full_name_ar):
             raise ValueError("Customer name must contain Arabic characters")
-        if not self.phone.strip():
-            raise ValueError("Customer phone cannot be empty")
-        if not re.fullmatch(r"\+?[0-9][0-9()\-\s]{6,29}", self.phone.strip()):
-            raise ValueError("Customer phone number is invalid")
         validate_document(self.document_type, self.document_number)
         return self
 
@@ -64,7 +68,7 @@ class CustomerUpdate(BaseModel):
     full_name_en: str | None = Field(default=None, max_length=200)
     street: str | None = Field(default=None, max_length=200)
     city: str | None = Field(default=None, max_length=100)
-    phone: str | None = Field(default=None, max_length=30)
+    phone: MobilePhone | None = None
     country: str | None = Field(default=None, max_length=100)
     work_sector: str | None = Field(default=None, max_length=150)
     profession: str | None = Field(default=None, max_length=150)
@@ -89,11 +93,11 @@ class CustomerUpdate(BaseModel):
             self.full_name_ar,
         ):
             raise ValueError("Customer name must contain Arabic characters")
-        if self.phone is not None and not re.fullmatch(
-            r"\+?[0-9][0-9()\-\s]{6,29}",
-            self.phone.strip(),
-        ):
-            raise ValueError("Customer phone number is invalid")
+        # Omitting the phone keeps the stored number; null would erase it.
+        if "phone" in self.model_fields_set and self.phone is None:
+            raise PydanticCustomError(
+                "phone_number_required", "رقم هاتف الزبون إلزامي ولا يمكن حذفه"
+            )
 
         if self.document_type is not None and self.document_number is not None:
             validate_document(self.document_type, self.document_number)
@@ -193,7 +197,7 @@ class BeneficiaryCreate(BaseModel):
     customer_id: int = Field(gt=0)
     full_name_ar: str = Field(min_length=1, max_length=200)
     full_name_en: str | None = Field(default=None, max_length=200)
-    phone: str | None = Field(default=None, max_length=30)
+    phone: MobilePhone | None = None
     country: str = Field(default="Palestine", max_length=100)
     city: str | None = Field(default=None, max_length=100)
     address: str | None = Field(default=None, max_length=255)
@@ -214,7 +218,7 @@ class BeneficiaryCreate(BaseModel):
 class BeneficiaryUpdate(BaseModel):
     full_name_ar: str | None = Field(default=None, min_length=1, max_length=200)
     full_name_en: str | None = Field(default=None, max_length=200)
-    phone: str | None = Field(default=None, max_length=30)
+    phone: MobilePhone | None = None
     country: str | None = Field(default=None, max_length=100)
     city: str | None = Field(default=None, max_length=100)
     address: str | None = Field(default=None, max_length=255)

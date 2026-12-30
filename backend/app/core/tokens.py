@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.core.db_actor import act_as
 from app.models.user import User
 from app.models.refresh_token import RefreshToken
 from app.models.auth_session import AuthSession
@@ -158,6 +159,9 @@ def rotate_refresh_token(
 
     if token_identity is None:
         raise ValueError("Invalid or expired refresh token")
+
+    # Whoever has the token is its user. The database lets nobody plant or reassign one.
+    act_as(db, token_identity.user_id)
 
     session = db.execute(
         select(AuthSession)

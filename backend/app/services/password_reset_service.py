@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.db_actor import API_ITSELF, act_as
 from app.core.security import hash_password, verify_password
 from app.core.tokens import revoke_session
 from app.models.auth_session import AuthSession
@@ -11,7 +12,11 @@ from app.models.password_reset_request import PasswordResetRequest
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
 from app.models.user_audit_event import UserAuditEvent
-from app.repositories.auth_repository import get_user_by_username
+from app.repositories.auth_repository import (
+    get_user_by_username,
+    is_active_manager,
+    lock_users,
+)
 from app.services.auth_audit_service import (
     RESET_REQUESTS_PER_IP,
     RESET_REQUESTS_PER_USERNAME,
@@ -28,6 +33,10 @@ RESET_REQUEST_MAX_AGE = timedelta(days=7)
 PASSWORD_CHANGE_FAILURES_PER_USERNAME = 5
 PASSWORD_CHANGE_FAILURES_PER_IP = 20
 PASSWORD_CHANGE_FAILURE_WINDOW = timedelta(minutes=15)
+
+
+class ResetRequestForbidden(Exception):
+    """The request or its employee belongs to another branch."""
 
 
 class ResetRequestNotFound(Exception):
@@ -59,6 +68,7 @@ def submit_password_reset_request(
     username = username.strip()
     username_hash = hash_username(username)
     now = datetime.now(timezone.utc)
+    act_as(db, API_ITSELF)
     lock_rate_limit_keys(db, username_hash, ip_address)
 
     try:
@@ -136,6 +146,7 @@ def complete_manager_password_reset(
     manager: User,
 ) -> str:
     now = datetime.now(timezone.utc)
+    act_as(db, manager.user_id)
     request_stub = db.get(PasswordResetRequest, request_id)
     if request_stub is None or request_stub.branch_id != manager.branch_id:
         add_auth_audit_event(
@@ -145,14 +156,13 @@ def complete_manager_password_reset(
             branch_id=manager.branch_id,
         )
         db.commit()
-        raise ResetRequestNotFound
+        raise ResetRequestNotFound if request_stub is None else ResetRequestForbidden
 
     try:
-        user = db.execute(
-            select(User)
-            .where(User.user_id == request_stub.user_id)
-            .with_for_update()
-        ).scalar_one_or_none()
+        # The manager may have been moved, demoted or deactivated since the sign-in check.
+        users = lock_users(db, request_stub.user_id, manager.user_id)
+        user = users.get(request_stub.user_id)
+        manager = users.get(manager.user_id) or manager
         reset_request = db.execute(
             select(PasswordResetRequest)
             .where(PasswordResetRequest.request_id == request_id)
@@ -161,6 +171,7 @@ def complete_manager_password_reset(
 
         if (
             user is None
+            or not is_active_manager(manager)
             or reset_request is None
             or reset_request.status != "pending"
             or reset_request.branch_id != manager.branch_id
@@ -175,8 +186,9 @@ def complete_manager_password_reset(
                 target_user_id=user.user_id if user else None,
                 branch_id=manager.branch_id,
             )
+            foreign = user is not None and user.branch_id != manager.branch_id
             db.commit()
-            raise ResetRequestNotFound
+            raise ResetRequestForbidden if foreign else ResetRequestNotFound
 
         if _as_utc(reset_request.expires_at) <= now:
             reset_request.status = "expired"
@@ -223,7 +235,7 @@ def complete_manager_password_reset(
         )
         db.commit()
         return temporary_password
-    except ResetRequestNotFound:
+    except (ResetRequestForbidden, ResetRequestNotFound):
         raise
     except Exception:
         db.rollback()
@@ -245,6 +257,7 @@ def change_forced_password(
             raise PasswordChangeNotRequired
 
         username_hash = hash_username(user_snapshot.username)
+        act_as(db, user_id)
         lock_rate_limit_keys(db, username_hash, ip_address)
         user = db.execute(
             select(User).where(User.user_id == user_id).with_for_update()

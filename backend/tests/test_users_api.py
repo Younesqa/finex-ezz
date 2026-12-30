@@ -1,4 +1,5 @@
 import base64
+from datetime import datetime, timezone
 import tempfile
 import unittest
 from pathlib import Path
@@ -51,12 +52,12 @@ class UsersApiTests(unittest.TestCase):
         self.branch = Branch(
             branch_name="North",
             location="Main Street",
-            phone="+970590000001",
+            phone="0590000001",
         )
         self.other_branch = Branch(
             branch_name="South",
             location="Market Street",
-            phone="+970590000002",
+            phone="0590000002",
         )
         self.db.add_all([self.branch, self.other_branch])
         self.db.flush()
@@ -98,7 +99,7 @@ class UsersApiTests(unittest.TestCase):
             "full_name_en": "Ezz Employee",
             "identity_number": "123456789",
             "id_image_base64": base64.b64encode(_PNG_BYTES).decode("ascii"),
-            "phone": "+970590000003",
+            "phone": "0590000003",
             "address": "Ramallah",
             "branch_id": self.branch.branch_id,
             "role": "employee",
@@ -176,7 +177,7 @@ class UsersApiTests(unittest.TestCase):
         inactive_branch = Branch(
             branch_name="Inactive",
             location="Old Road",
-            phone="+970590000004",
+            phone="0590000004",
             is_active=False,
         )
         self.db.add(inactive_branch)
@@ -228,10 +229,39 @@ class UsersApiTests(unittest.TestCase):
             f"/api/users/{user_id}",
             json={"branch_id": self.other_branch.branch_id},
         )
-        self.assertEqual(moved.status_code, 200, moved.text)
-        branch_history = self.client.get(
-            f"/api/users/{user_id}/branch-history"
+        self.assertEqual(moved.status_code, 403, moved.text)
+        # Approved transfers are tested on PostgreSQL, whose functions make them.
+        self.db.get(User, user_id).branch_id = self.other_branch.branch_id
+        self.db.add(
+            UserBranchHistory(
+                user_id=user_id,
+                old_branch_id=self.branch.branch_id,
+                new_branch_id=self.other_branch.branch_id,
+                effective_at=datetime.now(timezone.utc),
+            )
         )
+        self.db.commit()
+        history_path = f"/api/users/{user_id}/branch-history"
+        self.assertEqual(self.client.get(history_path).status_code, 403)
+
+        # The account now belongs to the managers of the new branch.
+        refused = self.client.patch(
+            f"/api/users/{user_id}/hourly-wage",
+            json={"hourly_wage_ils": "12.50"},
+        )
+        self.assertEqual(refused.status_code, 403, refused.text)
+        other_manager = User(
+            branch_id=self.other_branch.branch_id,
+            full_name="مدير الجنوب",
+            username="south.manager",
+            password_hash="not-used",
+            role="manager",
+            is_active=True,
+        )
+        self.db.add(other_manager)
+        self.db.commit()
+        self.actor = other_manager
+        branch_history = self.client.get(history_path)
         self.assertEqual(branch_history.status_code, 200)
         self.assertEqual(len(branch_history.json()), 2)
         self.assertEqual(branch_history.json()[-1]["old_branch_id"], self.branch.branch_id)
@@ -239,7 +269,6 @@ class UsersApiTests(unittest.TestCase):
             branch_history.json()[-1]["new_branch_id"],
             self.other_branch.branch_id,
         )
-
         wage = self.client.patch(
             f"/api/users/{user_id}/hourly-wage",
             json={"hourly_wage_ils": "12.50"},

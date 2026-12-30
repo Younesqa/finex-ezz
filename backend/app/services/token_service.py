@@ -4,9 +4,12 @@ from datetime import datetime, timezone
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.core.db_actor import act_as
 from app.core.tokens import hash_refresh_token, revoke_session
 from app.models.auth_session import AuthSession
 from app.models.refresh_token import RefreshToken
+from app.repositories.auth_repository import lock_users
+from app.services.auth_audit_service import add_auth_audit_event
 
 
 def revoke_refresh_token(
@@ -25,6 +28,8 @@ def revoke_refresh_token(
 
     if token_identity is None:
         return False
+
+    act_as(db, token_identity.user_id)
 
     session = db.execute(
         select(AuthSession)
@@ -77,8 +82,14 @@ def revoke_refresh_token(
 def revoke_user_sessions(
     db: Session,
     user_id: int,
-) -> None:
-    """Revoke every session and active refresh token for a user."""
+) -> int:
+    """Revoke every session and active refresh token for a user.
+
+    The transaction must act for that user, or for someone who has disabled the account
+    or reset its password in it. The database checks this, so that change goes first.
+    Returns how many sessions were still active.
+    """
+    db.flush()
     now = datetime.now(timezone.utc)
     sessions = db.execute(
         select(AuthSession)
@@ -87,9 +98,9 @@ def revoke_user_sessions(
         .with_for_update()
     ).scalars().all()
 
-    for session in sessions:
-        if session.revoked_at is None:
-            revoke_session(db, session, now)
+    active = [session for session in sessions if session.revoked_at is None]
+    for session in active:
+        revoke_session(db, session, now)
 
     db.execute(
         update(RefreshToken)
@@ -99,3 +110,25 @@ def revoke_user_sessions(
         )
         .values(revoked_at=now)
     )
+    return len(active)
+
+
+def logout_everywhere(db: Session, user_id: int, ip_address: str | None) -> int:
+    """End every session of the signed-in user, also the current one, and commit.
+
+    A refresh locks its session, so it either comes first and its new token is revoked
+    here, or it finds the session revoked. A sign-in locks the user and waits.
+    """
+    act_as(db, user_id)
+    user = lock_users(db, user_id)[user_id]
+    count = revoke_user_sessions(db, user_id)
+    add_auth_audit_event(
+        db,
+        event_type="logout_all",
+        actor_user_id=user_id,
+        target_user_id=user_id,
+        branch_id=user.branch_id,
+        ip_address=ip_address,
+    )
+    db.commit()
+    return count

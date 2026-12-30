@@ -2,67 +2,69 @@
 from io import BytesIO
 import os
 import unittest
-from getpass import getpass
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
 
 from PIL import Image
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.core.config import settings
 from app.db.session import get_db
 from app.core.dependencies import get_current_user
 
 
+TEST_DB_URL = os.environ.get("FINEX_TEST_DB_URL")
+
+
+@unittest.skipUnless(TEST_DB_URL, "FINEX_TEST_DB_URL is not configured")
 class CustomersAPITests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        password = getpass("Test DB password: ")
-
-        url = URL.create(
-            "postgresql+psycopg",
-            username="finex_test_user",
-            password=password,
-            host="127.0.0.1",
-            port=55432,
-            database="finex_cashbox_test",
-        )
-
-        cls.engine = create_engine(url)
+        cls.engine = create_engine(TEST_DB_URL)
+        if "test" not in cls.engine.url.database.lower():
+            raise RuntimeError("Unsafe test database")
         cls.TestSession = sessionmaker(
             bind=cls.engine,
             autoflush=False,
             autocommit=False,
         )
-
-        with cls.engine.connect() as conn:
-            database = conn.execute(
-                text("SELECT current_database()")
-            ).scalar()
-            actor = conn.execute(
+        tag = uuid4().hex[:10]
+        with cls.engine.begin() as conn:
+            branch_id = conn.scalar(
                 text(
-                    """
-                    SELECT user_id, branch_id
-                    FROM users
-                    WHERE role = 'manager'
-                    ORDER BY user_id
-                    LIMIT 1
-                    """
-                )
-            ).first()
-
-        if database != "finex_cashbox_test":
-            raise RuntimeError("Unsafe test database")
-        if actor is None:
-            raise RuntimeError("Test database needs a manager account")
+                    """INSERT INTO branches (branch_name, location, phone)
+                       VALUES (:n, 'x', '0') RETURNING branch_id"""
+                ),
+                {"n": f"customers-{tag}"},
+            )
+            user_id = conn.scalar(
+                text(
+                    """INSERT INTO users (branch_id, full_name, username, password_hash,
+                                          role)
+                       VALUES (:b, :n, :n, 'x', 'manager') RETURNING user_id"""
+                ),
+                {"b": branch_id, "n": f"customers-{tag}"},
+            )
         cls.actor = SimpleNamespace(
-            user_id=actor.user_id,
-            branch_id=actor.branch_id,
+            user_id=user_id,
+            branch_id=branch_id,
             role="manager",
         )
+        # Images of test customers do not belong in the project's private data.
+        cls.images = TemporaryDirectory()
+        cls.addClassCleanup(cls.images.cleanup)
+        patcher = patch.object(
+            settings, "CUSTOMER_DOCUMENT_IMAGE_STORAGE_DIR", Path(cls.images.name)
+        )
+        patcher.start()
+        cls.addClassCleanup(patcher.stop)
 
         def override_get_db():
             db = cls.TestSession()
@@ -99,7 +101,7 @@ class CustomersAPITests(unittest.TestCase):
             "country": "Palestine",
             "customer_status": "regular",
             "document_type": "palestinian_id",
-            "document_number": "987654321",
+            "document_number": str(uuid4().int)[:9],
             "document_image_base64": base64.b64encode(
                 image_buffer.getvalue()
             ).decode("ascii"),

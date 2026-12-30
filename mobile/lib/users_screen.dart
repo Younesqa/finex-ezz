@@ -1,31 +1,37 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'app_theme.dart';
+import 'document_extraction.dart';
+import 'employee_transfers_screen.dart';
+import 'phone_number_field.dart';
 import 'services/branch_service.dart';
+import 'services/employee_transfer_service.dart';
 import 'services/user_service.dart';
 import 'session_context.dart';
+import 'services/api_errors.dart';
 
-const _navy = Color(0xFF001329);
-const _gold = Color(0xFFFFB900);
 const _defaultEmployeeTransferPermissions = {
   'can_issue_transfers',
   'can_payout_transfers',
 };
 
 class UsersScreen extends StatefulWidget {
-  const UsersScreen({super.key, this.userService});
+  const UsersScreen({super.key, this.userService, this.transferService});
 
   final UserService? userService;
+  final EmployeeTransferService? transferService;
 
   @override
   State<UsersScreen> createState() => _UsersScreenState();
 }
 
 class _UsersScreenState extends State<UsersScreen> {
-  final _form = GlobalKey<FormState>();
+  var _form = GlobalKey<FormState>();
   final _search = TextEditingController();
   final _arabic = TextEditingController();
   final _english = TextEditingController();
@@ -41,9 +47,16 @@ class _UsersScreenState extends State<UsersScreen> {
     for (final permission in userPermissionLabels.keys)
       permission: _defaultEmployeeTransferPermissions.contains(permission),
   };
+
+  /// What the chosen role has without the user's own ticks. Only differences
+  /// from it are sent, so ticks of another role can never be.
+  late Map<String, bool> _basePermissions = Map.of(_permissions);
   Timer? _searchDebounce;
   XFile? _identityImage;
   EmployeeRecord? _editing;
+
+  /// The form takes the place of the list while an employee is added or edited.
+  bool _formOpen = false;
   int? _branchIdFilter;
   int? _branchId;
   String _role = 'employee';
@@ -51,6 +64,7 @@ class _UsersScreenState extends State<UsersScreen> {
   bool _showPassword = false;
   bool _loading = true;
   bool _saving = false;
+  bool _extracting = false;
   final Set<int> _updatingStatuses = {};
   String? _error;
   String? _branchError;
@@ -101,7 +115,7 @@ class _UsersScreenState extends State<UsersScreen> {
         includeInactive: FinExSession.isManager,
       );
     } catch (error) {
-      if (mounted) setState(() => _branchError = _errorMessage(error));
+      if (mounted) setState(() => _branchError = errorMessage(error));
     }
   }
 
@@ -115,7 +129,7 @@ class _UsersScreenState extends State<UsersScreen> {
       );
       if (mounted) setState(() => _error = null);
     } catch (error) {
-      if (mounted) setState(() => _error = _errorMessage(error));
+      if (mounted) setState(() => _error = errorMessage(error));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -146,9 +160,6 @@ class _UsersScreenState extends State<UsersScreen> {
       return RegExp(r'^[0-9]{9}$').hasMatch(value)
           ? null
           : 'رقم الهوية يجب أن يتكون من 9 أرقام إنجليزية';
-    }
-    if (controller == _phone) {
-      return _required(value, maxLength: 20);
     }
     if (controller == _address) return _required(value, maxLength: 1000);
     if (controller == _username) {
@@ -192,7 +203,7 @@ class _UsersScreenState extends State<UsersScreen> {
         decoration: InputDecoration(
           labelText: label,
           filled: true,
-          fillColor: Colors.white,
+          fillColor: context.colors.field,
           border: const OutlineInputBorder(),
           suffixIcon: controller == _password
               ? IconButton(
@@ -252,8 +263,58 @@ class _UsersScreenState extends State<UsersScreen> {
     );
   }
 
+  /// Fills the form for review only; the record is saved by [_save] alone.
+  Future<void> _extractDocument() async {
+    final image = _identityImage;
+    if (image == null) {
+      _showError('أرفق صورة الهوية أولاً.');
+      return;
+    }
+    if (!await confirmDocumentExtraction(context) || !mounted) return;
+    setState(() => _extracting = true);
+    try {
+      final extracted = await _userService.extractDocument(
+        await image.readAsBytes(),
+      );
+      // The form was cleared or moved to another employee meanwhile.
+      if (!mounted || !identical(image, _identityImage)) return;
+      final fields = {
+        _arabic: extracted.fullNameArabic,
+        _english: extracted.fullNameEnglish,
+        _identity: extracted.documentNumber,
+        // The document has the city only, so a typed address is kept.
+        if (_address.text.trim().isEmpty) _address: extracted.city,
+      };
+      if (fields.values.every((value) => value == null)) {
+        _showError(
+          'لم تُقرأ بيانات واضحة من الوثيقة. أعد التصوير أو أدخل البيانات يدوياً.',
+        );
+        return;
+      }
+      setState(() {
+        for (final MapEntry(key: controller, :value) in fields.entries) {
+          if (value != null) controller.text = value;
+        }
+      });
+      _showSuccess(
+        'تم ملء الحقول المتاحة؛ راجع الاسم ورقم الهوية والعنوان قبل الحفظ.',
+      );
+    } catch (error) {
+      if (mounted) {
+        _showError(
+          '${errorMessage(error)}\nيمكنك إدخال البيانات يدوياً ومتابعة الإنشاء.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _extracting = false);
+    }
+  }
+
   void _startEdit(EmployeeRecord employee) {
+    // A running save still reads the form.
+    if (_saving) return;
     setState(() {
+      _formOpen = true;
       _editing = employee;
       _arabic.text = employee.fullNameArabic;
       _english.text = employee.fullNameEnglish ?? '';
@@ -267,14 +328,17 @@ class _UsersScreenState extends State<UsersScreen> {
       _role = employee.role;
       _active = employee.active;
       _identityImage = null;
-      for (final key in _permissions.keys) {
-        _permissions[key] = employee.permissions[key] ?? false;
-      }
+      _setPermissionsForRole(_role);
     });
   }
 
+  void _openNewForm() {
+    _clearForm();
+    setState(() => _formOpen = true);
+  }
+
+  /// Empties the form and goes back to the list.
   void _clearForm() {
-    _form.currentState?.reset();
     for (final controller in [
       _arabic,
       _english,
@@ -287,7 +351,11 @@ class _UsersScreenState extends State<UsersScreen> {
     ]) {
       controller.clear();
     }
+    // New fields instead of Form.reset(), which would leave each field holding
+    // the text it was last built with and validating that instead of ''.
     setState(() {
+      _form = GlobalKey<FormState>();
+      _formOpen = false;
       _editing = null;
       _identityImage = null;
       _branchId = null;
@@ -307,16 +375,67 @@ class _UsersScreenState extends State<UsersScreen> {
   }
 
   void _setPermissionsForRole(String role) {
-    for (final key in _permissions.keys) {
-      _permissions[key] =
-          role == 'manager' ||
-          (role == 'employee' &&
-              _defaultEmployeeTransferPermissions.contains(key));
+    final editing = _editing;
+    _basePermissions = {
+      for (final key in _permissions.keys)
+        key: editing != null && editing.role == role
+            ? editing.permissions[key] ?? false
+            : role == 'manager' ||
+                  _defaultEmployeeTransferPermissions.contains(key),
+    };
+    _permissions.addAll(_basePermissions);
+  }
+
+  Map<String, bool> get _changedPermissions => {
+    for (final MapEntry(:key, :value) in _permissions.entries)
+      if (value != _basePermissions[key]) key: value,
+  };
+
+  /// Makes the server's answer the state that is edited from here on. Choices
+  /// not saved yet stay in the form, so that saving again sends only them.
+  void _acceptSaved(EmployeeRecord saved) {
+    UserDirectory.replace(saved);
+    if (!mounted) return;
+    setState(() {
+      final unsaved = _changedPermissions;
+      _editing = saved;
+      _role = saved.role;
+      _setPermissionsForRole(_role);
+      _permissions.addAll(unsaved);
+    });
+  }
+
+  /// Every step that succeeds is accepted at once; the first failure stops.
+  Future<void> _saveChanges(EmployeeDraft draft) async {
+    final id = _editing!.id;
+    final statusChanged = _editing!.active != draft.active;
+    final permissions = draft.permissions;
+    final wage = _canEditHourlyWage ? draft.hourlyWageIls : null;
+    _acceptSaved(await _userService.updateUser(id, draft));
+    var step = '';
+    try {
+      if (statusChanged) {
+        step = 'حالة الحساب';
+        _acceptSaved(await _userService.setUserActive(id, draft.active));
+      }
+      if (permissions.isNotEmpty) {
+        step = 'الصلاحيات';
+        _acceptSaved(await _userService.updatePermissions(id, permissions));
+      }
+      if (wage != null) {
+        step = 'أجر الساعة';
+        _acceptSaved(await _userService.updateHourlyWage(id, wage));
+      }
+    } catch (error) {
+      throw Exception(
+        'حُفظ جزء من التعديلات فقط، وتعذر حفظ $step: ${errorMessage(error)}',
+      );
     }
   }
 
   Future<void> _save() async {
-    if (_saving || !(_form.currentState?.validate() ?? false)) return;
+    if (_saving || _extracting) return;
+    if (!(_form.currentState?.validate() ?? false)) return;
     if (_branchId == null) {
       _showError('اختر فرعاً فعالاً للموظف.');
       return;
@@ -327,7 +446,6 @@ class _UsersScreenState extends State<UsersScreen> {
     }
 
     final wasEditing = _editing != null;
-    final previousRecord = _editing;
     setState(() => _saving = true);
     try {
       final imageBytes = _identityImage == null
@@ -342,34 +460,19 @@ class _UsersScreenState extends State<UsersScreen> {
         phone: _phone.text.trim(),
         address: _address.text.trim(),
         branchId: _branchId!,
-        role: _role,
+        role: _role == _editing?.role ? null : _role,
         active: _active,
         username: _username.text.trim(),
         initialPassword: _editing == null ? _password.text : null,
         hourlyWageIls: _hourlyWage.text.trim(),
         idImage: imageBytes,
-        permissions: Map<String, bool>.from(_permissions),
+        permissions: wasEditing ? _changedPermissions : Map.of(_permissions),
       );
 
-      if (_editing == null) {
-        await _userService.createUser(draft);
+      if (wasEditing) {
+        await _saveChanges(draft);
       } else {
-        final updated = await _userService.updateUser(_editing!.id, draft);
-        if (previousRecord!.active != _active) {
-          await _userService.setUserActive(updated.id, _active);
-        }
-        if (updated.role == 'employee' && FinExSession.isManager) {
-          await _userService.updatePermissions(
-            updated.id,
-            Map<String, bool>.from(_permissions),
-          );
-        }
-        if (_canEditHourlyWage) {
-          await _userService.updateHourlyWage(
-            updated.id,
-            _hourlyWage.text.trim(),
-          );
-        }
+        await _userService.createUser(draft);
       }
       if (!mounted) return;
       _clearForm();
@@ -382,7 +485,9 @@ class _UsersScreenState extends State<UsersScreen> {
         );
       }
     } catch (error) {
-      if (mounted) _showError(_errorMessage(error));
+      if (mounted) _showError(errorMessage(error));
+      // The server may have done more than its answer says.
+      if (wasEditing && mounted) await _loadUsers();
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -398,7 +503,7 @@ class _UsersScreenState extends State<UsersScreen> {
       await _userService.setUserActive(employee.id, active);
       await _loadUsers();
     } catch (error) {
-      if (mounted) _showError(_errorMessage(error));
+      if (mounted) _showError(errorMessage(error));
     } finally {
       if (mounted) {
         setState(() => _updatingStatuses.remove(employee.id));
@@ -452,8 +557,18 @@ class _UsersScreenState extends State<UsersScreen> {
         ),
       );
     } catch (error) {
-      if (mounted) _showError(_errorMessage(error));
+      if (mounted) _showError(errorMessage(error));
     }
+  }
+
+  Future<void> _requestTransfer(EmployeeRecord employee) async {
+    final sent = await requestEmployeeTransfer(
+      context,
+      employee: employee,
+      service: widget.transferService ?? EmployeeTransferService(),
+    );
+    if (sent == null || !mounted) return;
+    showTransferSent(context, sent);
   }
 
   Future<void> _showDetails(EmployeeRecord employee) async {
@@ -527,7 +642,7 @@ class _UsersScreenState extends State<UsersScreen> {
         ),
       );
     } catch (error) {
-      if (mounted) _showError(_errorMessage(error));
+      if (mounted) _showError(errorMessage(error));
     }
   }
 
@@ -580,12 +695,9 @@ class _UsersScreenState extends State<UsersScreen> {
         ),
       );
     } catch (error) {
-      if (mounted) _showError(_errorMessage(error));
+      if (mounted) _showError(errorMessage(error));
     }
   }
-
-  String _errorMessage(Object error) =>
-      error.toString().replaceFirst('Exception: ', '').trim();
 
   void _showError(String message) {
     ScaffoldMessenger.of(context)
@@ -593,15 +705,17 @@ class _UsersScreenState extends State<UsersScreen> {
       ..showSnackBar(
         SnackBar(
           content: Text(message, textDirection: TextDirection.rtl),
-          backgroundColor: Colors.redAccent,
+          backgroundColor: context.colors.dangerFill,
         ),
       );
   }
 
   void _showSuccess(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message, textDirection: TextDirection.rtl)),
-    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message, textDirection: TextDirection.rtl)),
+      );
   }
 
   Widget _branchDropdown(List<BranchRecord> branches) {
@@ -640,12 +754,16 @@ class _UsersScreenState extends State<UsersScreen> {
   }
 
   Widget _permissionList() {
-    final canEdit = FinExSession.isManager && _role == 'employee';
+    final canEdit = FinExSession.isManager && _role == 'employee' && !_saving;
+    final demoting = _editing?.role == 'manager' && _role == 'employee';
     return ExpansionTile(
       title: const Text('الصلاحيات الإضافية'),
       subtitle: Text(
         _role == 'manager'
             ? 'المدير يملك جميع الصلاحيات'
+            : demoting
+            ? 'تُزال صلاحيات المدير عند الحفظ، وتبقى صلاحيتا الحوالات '
+                  'كما هي مسجلة في الخادم'
             : 'تُمنح الصلاحيات للموظف حسب التفويض',
         textDirection: TextDirection.rtl,
       ),
@@ -698,22 +816,44 @@ class _UsersScreenState extends State<UsersScreen> {
                 ],
               ),
               OutlinedButton.icon(
-                onPressed: _saving ? null : _selectIdentityImage,
+                onPressed: _saving || _extracting ? null : _selectIdentityImage,
                 icon: const Icon(Icons.add_a_photo_outlined),
                 label: Text(
                   _identityImage != null
                       ? 'الصورة المختارة: ${_identityImage!.name}'
                       : _editing?.hasIdImage == true
                       ? 'تغيير صورة الهوية (اختياري)'
-                      : 'إرفاق صورة الهوية *',
+                      : 'تصوير / إرفاق صورة الهوية *',
                 ),
               ),
+              if (_editing == null) ...[
+                if (_identityImage != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Image.file(
+                      File(_identityImage!.path),
+                      height: 190,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                DocumentExtractionButton(
+                  extracting: _extracting,
+                  onPressed: _saving ? null : _extractDocument,
+                ),
+              ],
               const SizedBox(height: 12),
-              _field(
-                'رقم الجوال *',
-                _phone,
-                maxLength: 20,
-                keyboardType: TextInputType.phone,
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: PhoneNumberField(
+                  controller: _phone,
+                  textAlign: TextAlign.right,
+                  decoration: InputDecoration(
+                    labelText: 'رقم الجوال *',
+                    filled: true,
+                    fillColor: context.colors.field,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
               ),
               _field('مكان السكن والعنوان *', _address, maxLength: 1000),
               _branchDropdown(branches),
@@ -776,7 +916,7 @@ class _UsersScreenState extends State<UsersScreen> {
               _permissionList(),
               const SizedBox(height: 12),
               ElevatedButton.icon(
-                onPressed: _saving ? null : _save,
+                onPressed: _saving || _extracting ? null : _save,
                 icon: _saving
                     ? const SizedBox(
                         width: 18,
@@ -790,16 +930,17 @@ class _UsersScreenState extends State<UsersScreen> {
                   _editing == null ? 'إنشاء حساب الموظف' : 'حفظ التعديلات',
                 ),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: _gold,
-                  foregroundColor: _navy,
+                  backgroundColor: AppColors.gold,
+                  foregroundColor: AppColors.onGold,
                   minimumSize: const Size.fromHeight(50),
                 ),
               ),
-              if (_editing != null)
-                TextButton(
-                  onPressed: _saving ? null : _clearForm,
-                  child: const Text('إلغاء التعديل'),
+              TextButton(
+                onPressed: _saving ? null : _clearForm,
+                child: Text(
+                  _editing == null ? 'العودة إلى القائمة' : 'إلغاء التعديل',
                 ),
+              ),
             ],
           ),
         ),
@@ -849,6 +990,7 @@ class _UsersScreenState extends State<UsersScreen> {
             if (action == 'details') _showDetails(employee);
             if (action == 'edit') _startEdit(employee);
             if (action == 'reset') _resetPassword(employee);
+            if (action == 'transfer') _requestTransfer(employee);
           },
           itemBuilder: (context) => [
             const PopupMenuItem(value: 'details', child: Text('التفاصيل')),
@@ -857,6 +999,14 @@ class _UsersScreenState extends State<UsersScreen> {
               const PopupMenuItem(
                 value: 'reset',
                 child: Text('إعادة تعيين كلمة المرور'),
+              ),
+            if (FinExSession.isManager &&
+                employee.role != 'manager' &&
+                employee.active &&
+                FinExSession.branchId == '${employee.branchId}')
+              const PopupMenuItem(
+                value: 'transfer',
+                child: Text('طلب نقل إلى فرع آخر'),
               ),
           ],
         ),
@@ -874,107 +1024,128 @@ class _UsersScreenState extends State<UsersScreen> {
 
     final branches = BranchDirectory.records.value;
     final users = UserDirectory.records.value;
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FB),
-      appBar: AppBar(
-        title: const Text('المستخدمون والموظفون'),
-        centerTitle: true,
-        backgroundColor: _navy,
-        foregroundColor: Colors.white,
-        actions: [
-          IconButton(
-            tooltip: 'تحديث',
-            onPressed: _loading ? null : _load,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            color: const Color(0xFFEAF2FF),
-            child: const Padding(
-              padding: EdgeInsets.all(12),
-              child: Text(
-                'رقم الموظف ينشئه الخادم، وكلمات المرور تحفظ مجزأة. '
-                'صور الهويات محفوظة في تخزين خاص ولا تُعرض إلا للمدير أو صاحبها.',
+    return PopScope(
+      canPop: !_formOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_saving) _clearForm();
+      },
+      child: Scaffold(
+        backgroundColor: context.colors.background,
+        appBar: AppBar(
+          title: const Text('المستخدمون والموظفون'),
+          centerTitle: true,
+          backgroundColor: context.colors.bar,
+          foregroundColor: Colors.white,
+          actions: [
+            IconButton(
+              tooltip: 'تحديث',
+              onPressed: _loading ? null : _load,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        body: ListView(
+          // Each starts at its top.
+          key: ValueKey(_formOpen),
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (_error != null)
+              Card(
+                child: ListTile(
+                  title: Text(_error!, textDirection: TextDirection.rtl),
+                  trailing: IconButton(
+                    onPressed: _load,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                ),
+              ),
+            if (_branchError != null)
+              Card(
+                child: ListTile(
+                  title: Text(_branchError!, textDirection: TextDirection.rtl),
+                  trailing: IconButton(
+                    onPressed: _loadBranches,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                ),
+              ),
+            if (_formOpen) ...[
+              Card(
+                color: context.colors.infoSurface,
+                child: const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text(
+                    'رقم الموظف ينشئه الخادم، وكلمات المرور تحفظ مجزأة. '
+                    'صور الهويات محفوظة في تخزين خاص ولا تُعرض إلا للمدير أو صاحبها.',
+                    textAlign: TextAlign.right,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _employeeForm(branches),
+            ] else ...[
+              ElevatedButton.icon(
+                onPressed: _openNewForm,
+                icon: const Icon(Icons.person_add_alt_1),
+                label: const Text('إضافة موظف'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.gold,
+                  foregroundColor: AppColors.onGold,
+                  minimumSize: const Size.fromHeight(50),
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _search,
                 textAlign: TextAlign.right,
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          _employeeForm(branches),
-          const SizedBox(height: 18),
-          TextField(
-            controller: _search,
-            textAlign: TextAlign.right,
-            decoration: InputDecoration(
-              labelText: 'بحث بالاسم أو الرقم أو Username أو الفرع',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: IconButton(
-                onPressed: () => _search.clear(),
-                icon: const Icon(Icons.clear),
-              ),
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<int?>(
-            initialValue: _branchIdFilter,
-            decoration: const InputDecoration(
-              labelText: 'تصفية حسب الفرع',
-              border: OutlineInputBorder(),
-            ),
-            items: [
-              const DropdownMenuItem<int?>(
-                value: null,
-                child: Text('كل الفروع'),
-              ),
-              ...branches.map(
-                (branch) => DropdownMenuItem<int?>(
-                  value: branch.id,
-                  child: Text('${branch.id} — ${branch.name}'),
+                decoration: InputDecoration(
+                  labelText: 'بحث بالاسم أو الرقم أو Username أو الفرع',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: IconButton(
+                    onPressed: () => _search.clear(),
+                    icon: const Icon(Icons.clear),
+                  ),
+                  border: const OutlineInputBorder(),
                 ),
               ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<int?>(
+                initialValue: _branchIdFilter,
+                decoration: const InputDecoration(
+                  labelText: 'تصفية حسب الفرع',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  const DropdownMenuItem<int?>(
+                    value: null,
+                    child: Text('كل الفروع'),
+                  ),
+                  ...branches.map(
+                    (branch) => DropdownMenuItem<int?>(
+                      value: branch.id,
+                      child: Text('${branch.id} — ${branch.name}'),
+                    ),
+                  ),
+                ],
+                onChanged: (value) {
+                  setState(() => _branchIdFilter = value);
+                  _loadUsers();
+                },
+              ),
+              const SizedBox(height: 14),
+              if (_loading) const LinearProgressIndicator(),
+              if (!_loading && users.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'لا يوجد مستخدمون مطابقون.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ...users.map(_employeeCard),
             ],
-            onChanged: (value) {
-              setState(() => _branchIdFilter = value);
-              _loadUsers();
-            },
-          ),
-          const SizedBox(height: 14),
-          if (_error != null)
-            Card(
-              child: ListTile(
-                title: Text(_error!, textDirection: TextDirection.rtl),
-                trailing: IconButton(
-                  onPressed: _load,
-                  icon: const Icon(Icons.refresh),
-                ),
-              ),
-            ),
-          if (_branchError != null)
-            Card(
-              child: ListTile(
-                title: Text(_branchError!, textDirection: TextDirection.rtl),
-                trailing: IconButton(
-                  onPressed: _loadBranches,
-                  icon: const Icon(Icons.refresh),
-                ),
-              ),
-            ),
-          if (_loading) const LinearProgressIndicator(),
-          if (!_loading && users.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                'لا يوجد مستخدمون مطابقون.',
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ...users.map(_employeeCard),
-        ],
+          ],
+        ),
       ),
     );
   }

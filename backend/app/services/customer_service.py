@@ -2,51 +2,29 @@
 
 from sqlalchemy.orm import Session
 
-from app.models.customer_audit_event import CustomerAuditEvent
+from app.core.db_actor import act_as
 from app.models.customer import Customer
 from app.models.beneficiary import Beneficiary
 from app.repositories import customer_repository as repo
-from app.schemas.customer import CustomerStatusUpdate, validate_document
+from app.schemas.customer import (
+    CustomerStatusUpdate,
+    normalize_document_number,
+    validate_document,
+)
 from app.services.customer_document_service import (
     remove_customer_document_image,
     store_customer_document_image,
 )
 
 
-def _masked_document_number(value: str | None) -> str | None:
-    if not value:
-        return value
-    return f"***{value[-4:]}"
+def _commit_keeping(db: Session, record: Customer | Beneficiary) -> None:
+    """Commit, and let the caller read [record] as it was written.
 
-
-def _audit_value(field: str, value):
-    if field == "document_number":
-        return _masked_document_number(value)
-    if field == "document_image_path":
-        return bool(value)
-    if field == "notes":
-        return {"updated": bool(value)}
-    return value
-
-
-def _add_customer_audit(
-    db: Session,
-    *,
-    customer_id: int | None,
-    actor_user_id: int,
-    branch_id: int,
-    event_type: str,
-    changes: dict,
-) -> None:
-    db.add(
-        CustomerAuditEvent(
-            customer_id=customer_id,
-            actor_user_id=actor_user_id,
-            branch_id=branch_id,
-            event_type=event_type,
-            changes=changes,
-        )
-    )
+    A commit ends the proof of act_as(), and reading an expired record again would find
+    nothing. So the record leaves the session, with the values that were just refreshed.
+    """
+    db.expunge(record)
+    db.commit()
 
 
 def _validate_arabic_name(value: str | None) -> None:
@@ -73,6 +51,10 @@ def _validate_beneficiary_document(
         validate_document(document_type, document_number)
 
 
+# Row-level security shows customers only to the user whom act_as() proves, so every
+# function starts with it. The database writes the audit events (migration a4d8e2c6b193).
+
+
 # =========================
 # Customers
 # =========================
@@ -80,8 +62,9 @@ def _validate_beneficiary_document(
 def list_customers(
     db: Session,
     *,
+    actor_user_id: int,
+    branch_id: int,
     search: str | None = None,
-    branch_id: int | None = None,
     city: str | None = None,
     document_type: str | None = None,
     customer_status: str | None = None,
@@ -91,6 +74,7 @@ def list_customers(
     skip: int = 0,
     limit: int = 50,
 ) -> list[Customer]:
+    act_as(db, actor_user_id)
     return repo.list_customers(
         db,
         search=search,
@@ -106,20 +90,28 @@ def list_customers(
     )
 
 
-def get_customer(db: Session, customer_id: int) -> Customer | None:
-    return repo.get_customer_by_id(db, customer_id)
+def get_customer(
+    db: Session, customer_id: int, *, actor_user_id: int, branch_id: int
+) -> Customer | None:
+    act_as(db, actor_user_id)
+    return repo.get_customer_by_id(db, customer_id, branch_id=branch_id)
 
 
 def check_customer_document(
     db: Session,
     document_type: str,
     document_number: str,
+    *,
+    actor_user_id: int,
+    branch_id: int,
 ) -> bool:
     validate_document(document_type, document_number)
+    act_as(db, actor_user_id)
     return repo.customer_document_exists(
         db,
         document_type,
         document_number,
+        branch_id=branch_id,
     )
 
 
@@ -132,6 +124,7 @@ def create_customer(
 ) -> Customer:
     image_key: str | None = None
     try:
+        act_as(db, actor_user_id)
         values = data.model_dump(exclude={"document_image_base64"})
 
         _validate_arabic_name(values["full_name_ar"])
@@ -139,8 +132,9 @@ def create_customer(
             values["document_type"],
             values["document_number"],
         )
-        values["document_number"] = values["document_number"].strip().upper()
-        values["phone"] = values["phone"].strip()
+        values["document_number"] = normalize_document_number(
+            values["document_number"]
+        )
         image_key = store_customer_document_image(
             data.document_image_base64,
         )
@@ -151,36 +145,8 @@ def create_customer(
 
         customer = Customer(**values)
         repo.create_customer(db, customer)
-        _add_customer_audit(
-            db,
-            customer_id=customer.customer_id,
-            actor_user_id=actor_user_id,
-            branch_id=branch_id,
-            event_type="customer_created",
-            changes={
-                "new": {
-                    field: _audit_value(field, getattr(customer, field))
-                    for field in (
-                        "full_name_ar",
-                        "full_name_en",
-                        "phone",
-                        "city",
-                        "street",
-                        "country",
-                        "work_sector",
-                        "profession",
-                        "customer_status",
-                        "document_type",
-                        "document_number",
-                        "document_image_path",
-                        "notes",
-                    )
-                }
-            },
-        )
 
-        db.commit()
-        db.refresh(customer)
+        _commit_keeping(db, customer)
         return customer
 
     except Exception:
@@ -200,9 +166,11 @@ def update_customer(
     new_image_key: str | None = None
     old_image_key: str | None = None
     try:
+        act_as(db, actor_user_id)
         customer = repo.get_customer_by_id(
             db,
             customer_id,
+            branch_id=branch_id,
             for_update=True,
         )
 
@@ -215,9 +183,9 @@ def update_customer(
             exclude={"document_image_base64"},
         )
         if "document_number" in values and values["document_number"] is not None:
-            values["document_number"] = values["document_number"].strip().upper()
-        if "phone" in values and values["phone"] is not None:
-            values["phone"] = values["phone"].strip()
+            values["document_number"] = normalize_document_number(
+                values["document_number"]
+            )
 
         if "full_name_ar" in values:
             _validate_arabic_name(values["full_name_ar"])
@@ -242,28 +210,9 @@ def update_customer(
             )
             values["document_image_path"] = new_image_key
 
-        changes = {}
-        for field, new_value in values.items():
-            old_value = getattr(customer, field)
-            if old_value != new_value:
-                changes[field] = {
-                    "old": _audit_value(field, old_value),
-                    "new": _audit_value(field, new_value),
-                }
-
         repo.update_customer(db, customer, values)
-        if changes:
-            _add_customer_audit(
-                db,
-                customer_id=customer.customer_id,
-                actor_user_id=actor_user_id,
-                branch_id=branch_id,
-                event_type="customer_updated",
-                changes=changes,
-            )
 
-        db.commit()
-        db.refresh(customer)
+        _commit_keeping(db, customer)
         if old_image_key and old_image_key != new_image_key:
             remove_customer_document_image(old_image_key)
         return customer
@@ -282,23 +231,16 @@ def update_customer_status(
     actor_user_id: int,
     branch_id: int,
 ) -> Customer | None:
-    customer = repo.get_customer_by_id(db, customer_id, for_update=True)
+    act_as(db, actor_user_id)
+    customer = repo.get_customer_by_id(
+        db, customer_id, branch_id=branch_id, for_update=True
+    )
     if customer is None:
         db.rollback()
         return None
 
-    old_status = customer.is_active
-    customer.is_active = data.is_active
-    _add_customer_audit(
-        db,
-        customer_id=customer.customer_id,
-        actor_user_id=actor_user_id,
-        branch_id=branch_id,
-        event_type="customer_status_changed",
-        changes={"is_active": {"old": old_status, "new": data.is_active}},
-    )
-    db.commit()
-    db.refresh(customer)
+    repo.update_customer(db, customer, {"is_active": data.is_active})
+    _commit_keeping(db, customer)
     return customer
 
 
@@ -306,6 +248,8 @@ def get_customer_statement(
     db: Session,
     customer_id: int,
     *,
+    actor_user_id: int,
+    branch_id: int,
     from_date: date | None = None,
     to_date: date | None = None,
     transaction_type: str | None = None,
@@ -313,7 +257,8 @@ def get_customer_statement(
     skip: int = 0,
     limit: int = 50,
 ) -> dict | None:
-    customer = repo.get_customer_by_id(db, customer_id)
+    act_as(db, actor_user_id)
+    customer = repo.get_customer_by_id(db, customer_id, branch_id=branch_id)
     if customer is None:
         return None
 
@@ -330,6 +275,7 @@ def get_customer_statement(
     rows = repo.get_customer_statement_rows(
         db,
         customer_id,
+        branch_id=branch_id,
         from_datetime=from_datetime,
         to_datetime=to_datetime,
         transaction_type=transaction_type,
@@ -385,24 +331,33 @@ def get_customer_statement(
 def list_beneficiaries(
     db: Session,
     customer_id: int,
+    *,
+    actor_user_id: int,
+    branch_id: int,
 ) -> list[Beneficiary] | None:
-    customer = repo.get_customer_by_id(db, customer_id)
+    act_as(db, actor_user_id)
+    customer = repo.get_customer_by_id(db, customer_id, branch_id=branch_id)
 
     if customer is None:
         return None
 
-    return repo.list_customer_beneficiaries(db, customer_id)
+    return repo.list_customer_beneficiaries(db, customer_id, branch_id=branch_id)
 
 
 def get_beneficiary(
     db: Session,
     customer_id: int,
     beneficiary_id: int,
+    *,
+    actor_user_id: int,
+    branch_id: int,
 ) -> Beneficiary | None:
+    act_as(db, actor_user_id)
     return repo.get_beneficiary_by_id(
         db,
         beneficiary_id,
         customer_id=customer_id,
+        branch_id=branch_id,
     )
 
 
@@ -414,6 +369,7 @@ def create_beneficiary(
     branch_id: int,
 ) -> Beneficiary:
     try:
+        act_as(db, actor_user_id)
         values = data.model_dump()
 
         _validate_arabic_name(values["full_name_ar"])
@@ -425,6 +381,7 @@ def create_beneficiary(
         customer = repo.get_customer_by_id(
             db,
             values["customer_id"],
+            branch_id=branch_id,
         )
 
         if customer is None:
@@ -432,31 +389,8 @@ def create_beneficiary(
 
         beneficiary = Beneficiary(**values)
         repo.create_beneficiary(db, beneficiary)
-        _add_customer_audit(
-            db,
-            customer_id=beneficiary.customer_id,
-            actor_user_id=actor_user_id,
-            branch_id=branch_id,
-            event_type="beneficiary_created",
-            changes={
-                "new": {
-                    field: _audit_value(field, getattr(beneficiary, field))
-                    for field in (
-                        "full_name_ar",
-                        "full_name_en",
-                        "phone",
-                        "country",
-                        "city",
-                        "address",
-                        "document_type",
-                        "document_number",
-                    )
-                }
-            },
-        )
 
-        db.commit()
-        db.refresh(beneficiary)
+        _commit_keeping(db, beneficiary)
         return beneficiary
 
     except Exception:
@@ -474,10 +408,12 @@ def update_beneficiary(
     branch_id: int,
 ) -> Beneficiary | None:
     try:
+        act_as(db, actor_user_id)
         beneficiary = repo.get_beneficiary_by_id(
             db,
             beneficiary_id,
             customer_id=customer_id,
+            branch_id=branch_id,
             for_update=True,
         )
 
@@ -504,28 +440,9 @@ def update_beneficiary(
             document_number,
         )
 
-        changes = {}
-        for field, new_value in values.items():
-            old_value = getattr(beneficiary, field)
-            if old_value != new_value:
-                changes[field] = {
-                    "old": _audit_value(field, old_value),
-                    "new": _audit_value(field, new_value),
-                }
-
         repo.update_beneficiary(db, beneficiary, values)
-        if changes:
-            _add_customer_audit(
-                db,
-                customer_id=customer_id,
-                actor_user_id=actor_user_id,
-                branch_id=branch_id,
-                event_type="beneficiary_updated",
-                changes=changes,
-            )
 
-        db.commit()
-        db.refresh(beneficiary)
+        _commit_keeping(db, beneficiary)
         return beneficiary
 
     except Exception:

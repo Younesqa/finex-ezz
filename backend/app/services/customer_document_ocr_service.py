@@ -145,7 +145,7 @@ def _verified_td3_passport_number(mrz: str | None) -> str | None:
 
 def _call_gemini_api(api_key: str, model: str, prompt: str, image_base64: str, mime_type: str) -> dict[str, Any]:
     """Call Gemini API with image and prompt."""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
     payload = {
         "contents": [{
@@ -177,7 +177,7 @@ def _call_gemini_api(api_key: str, model: str, prompt: str, image_base64: str, m
     request = Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
         method="POST",
     )
 

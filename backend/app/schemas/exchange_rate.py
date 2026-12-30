@@ -15,6 +15,7 @@ class ExchangeRateCreate(BaseModel):
     quote_currency_id: int = Field(gt=0)
     buy_rate: Decimal = ExchangeRateValue
     sell_rate: Decimal = ExchangeRateValue
+    margin_percent: Decimal = Field(default=Decimal(0), ge=0, le=5, decimal_places=2)
 
     @model_validator(mode="after")
     def validate_currency_pair(self):
@@ -36,10 +37,11 @@ class ExchangeRateUpdate(BaseModel):
         max_digits=18,
         decimal_places=8,
     )
+    margin_percent: Decimal | None = Field(default=None, ge=0, le=5, decimal_places=2)
 
     @model_validator(mode="after")
     def validate_at_least_one_rate(self):
-        if self.buy_rate is None and self.sell_rate is None:
+        if self.buy_rate is None and self.sell_rate is None and self.margin_percent is None:
             raise ValueError("At least one rate value must be provided")
         return self
 
@@ -50,6 +52,7 @@ class ExchangeRateResponse(BaseModel):
     quote_currency_id: int
     buy_rate: Decimal
     sell_rate: Decimal
+    margin_percent: Decimal
     updated_by: int
     updated_at: datetime
 
@@ -65,6 +68,8 @@ class ExchangeRateHistoryResponse(BaseModel):
     old_sell_rate: Decimal | None
     new_buy_rate: Decimal
     new_sell_rate: Decimal
+    old_margin_percent: Decimal | None
+    new_margin_percent: Decimal | None
     changed_by: int
     changed_at: datetime
     change_type: str
