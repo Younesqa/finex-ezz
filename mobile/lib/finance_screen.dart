@@ -69,13 +69,11 @@ class FinanceScreen extends StatelessWidget {
               Icons.call_made,
               CustomerVoucherScreen(isReceipt: false, service: service),
             ),
-            // The server lets only managers post it.
-            if (FinExSession.isManager)
-              entry(
-                'سند قيد بين زبونين',
-                Icons.swap_horiz,
-                CustomerTransferScreen(service: service),
-              ),
+            entry(
+              'سند قيد بين زبونين',
+              Icons.swap_horiz,
+              CustomerTransferScreen(service: service),
+            ),
             entry(
               'كشف حساب زبون',
               Icons.manage_search,

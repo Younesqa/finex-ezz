@@ -353,7 +353,7 @@ class VoucherService {
     required String summary,
   }) => _create(TransferOperationType.customerVoucher, payload, summary);
 
-  /// Only for managers: from the account of a customer to another one.
+  /// From the account of a customer to another one.
   Future<Voucher> postCustomerTransfer(
     Map<String, dynamic> payload, {
     required String summary,

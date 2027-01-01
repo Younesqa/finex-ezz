@@ -203,11 +203,12 @@ void main() {
     expect(find.text('إلى سعيد'), findsOneWidget);
   });
 
-  testWidgets('only managers find it in the menu', (tester) async {
+  testWidgets('managers and employees find it in the menu', (tester) async {
     await open();
     await showScreen(tester, FinanceScreen(service: service));
     await tap(tester, 'سند قيد بين زبونين');
     expect(find.byType(CustomerTransferScreen), findsOneWidget);
+    // An employee.
     FinExSession.setVerifiedSession(
       user: 'ali',
       branch: '1',
@@ -215,8 +216,13 @@ void main() {
     );
     await tester.pumpWidget(const SizedBox());
     await showScreen(tester, FinanceScreen(key: UniqueKey(), service: service));
-    expect(find.text('كشف حساب زبون'), findsOneWidget);
-    expect(find.text('سند قيد بين زبونين'), findsNothing);
+    expect(find.text('الأرصدة الافتتاحية'), findsNothing);
+    await tap(tester, 'سند قيد بين زبونين');
+    expect(find.byType(CustomerTransferScreen), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await showScreen(tester, VouchersScreen(service: service));
+    expect(find.text('من أحمد إلى سعيد — 40.00 USD'), findsOneWidget);
+    expect(find.text('إلغاء السند'), findsNothing);
   });
 
   testWidgets('the filled screen is readable in both themes', (tester) async {

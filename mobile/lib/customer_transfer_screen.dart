@@ -24,7 +24,7 @@ class _Party {
       .firstOrNull;
 }
 
-/// A manager moves an amount from the account of a customer to another one.
+/// Moves an amount from the account of a customer to another one.
 ///
 /// No cash moves. The server checks the balance again.
 class CustomerTransferScreen extends StatefulWidget {

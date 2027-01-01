@@ -98,7 +98,7 @@ def post_customer_transfer(
     response: Response,
     idempotency_key: UUID = Header(alias="Idempotency-Key"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_manager),
+    current_user: User = Depends(require_permission("view_customers")),
 ):
     """From the account of a customer of the own branch to that of another one."""
     try:

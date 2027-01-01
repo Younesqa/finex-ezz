@@ -1,4 +1,4 @@
-"""PostgreSQL tests of migration d2a7f4c8e159: a manager moves an amount from the account of a
+"""PostgreSQL tests of migrations d2a7f4c8e159 and f8c4d1a9e362: an employee or a manager moves an amount from the account of a
 customer to that of another one, over HTTP and with SQL as the login of the API."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -160,11 +160,31 @@ def test_what_is_refused_changes_nothing(books):
         books.refused(books.move(to_customer_id=customer), 404, "نشطين وفي فرعك")
         books.refused(books.move(from_customer_id=customer), 404, "نشطين وفي فرعك")
     books.refused(books.move(currency_id=2**31 - 1), 404, "العملة")
-    assert books.move(user=books.employee).status_code == 403
+    # Another branch has other customers.
+    books.refused(books.move(user=books.other), 404, "نشطين وفي فرعك")
     for changes in ({"amount": "0"}, {"amount": "-1"}, {"amount": "1.001"}, {"amount": "NaN"},
                     {"description": "x" * 501}, {"cashbox_id": 1}):
         assert books.move(**changes).status_code == 422, changes
     assert books.money() == before and books.held() == (D(100), 0)
+
+
+def test_an_employee_posts_and_only_a_manager_voids(books):
+    books.cash(books.a, IN, "100.00")
+    cash = books.money()[:2]
+    response = books.move("60.00", user=books.employee)
+    assert response.status_code == 201, response.text
+    entry = response.json()["entry_id"]
+    assert books.held() == (D(40), D(60)) and books.money()[:2] == cash
+    books.refused(books.move("40.01", user=books.employee), 409, "وهو 40.00 USD")
+    # Both see it with the name of the employee.
+    for user in (books.employee, books.manager):
+        (listed,) = books.vouchers(user, kind="customer_transfer")
+        assert listed["entry_id"] == entry
+        assert listed["performed_by"] == books.employee.full_name
+    assert books.void(entry, user=books.employee).status_code == 403
+    assert books.void(entry).status_code == 200 and books.held() == (D(100), 0)
+    (listed,) = books.vouchers(books.employee, kind="customer_transfer")
+    assert listed["void_reason"] == "زبون خطأ"
 
 
 def test_who_owes_cannot_give(books):
@@ -262,9 +282,9 @@ def test_the_database_itself_asks_for_the_proof(books):
         "SELECT finex_api_post_customer_transfer(:u, :a, :b, 1, 1, gen_random_uuid(), NULL)",
         "SELECT finex_api_void_customer_transfer(:u, 1, 'reason')")
     with books.Session() as db:
-        for statement in statements:
+        for statement, more in zip(statements, ((), ((books.employee, books.employee),))):
             for actor, claimed in ((None, books.manager), (books.employee, books.manager),
-                                   (books.employee, books.employee)):
+                                   *more):
                 if actor:
                     act_as(db, actor.user_id)
                 with pytest.raises(DBAPIError) as error:
