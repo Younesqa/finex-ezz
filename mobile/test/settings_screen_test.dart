@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/attendance_display_devices_screen.dart';
 import 'package:mobile/branches_screen.dart';
+import 'package:mobile/dashboards/employee_dashboard.dart';
 import 'package:mobile/dashboards/manager_dashboard.dart';
 import 'package:mobile/session_context.dart';
 import 'package:mobile/settings_screen.dart';
@@ -66,6 +67,28 @@ void main() {
       expect(find.byType(screen), findsOneWidget);
     });
   }
+
+  testWidgets('an employee without grants opens the account and theme only', (
+    tester,
+  ) async {
+    signIn(manager: false);
+    tester.view
+      ..physicalSize = const Size(1080, 4200)
+      ..devicePixelRatio = 1.5;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const MaterialApp(home: EmployeeDashboard()));
+    await settle(tester);
+    await tester.tap(find.byTooltip('فتح القائمة'));
+    await settle(tester);
+    await tester.tap(find.text('الإعدادات'));
+    await settle(tester);
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.textContaining('موظف — الفرع: الخليل'), findsOneWidget);
+    expect(find.text('السمة'), findsOneWidget);
+    for (final entry in [_employees, _branches, _devices]) {
+      expect(find.text(entry), findsNothing, reason: entry);
+    }
+  });
 
   testWidgets('an employee sees only what the server allows', (tester) async {
     signIn(manager: false, grants: {'manage_users': true});

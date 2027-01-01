@@ -33,8 +33,9 @@ enum MenuEntry {
 /// ones mirrored here (managers hold every permission within their branch,
 /// as in the backend's has_permission).
 bool canSeeMenuEntry(MenuEntry entry) => switch (entry) {
-  // GET/POST /users: require_permission("manage_users").
-  MenuEntry.settings => FinExSession.hasPermission('manage_users'),
+  // The account and theme are for everyone; the screen itself shows each
+  // administrative section only with its permission.
+  MenuEntry.settings => FinExSession.username != null,
   // The screen is a view of the user tables; it requires manage_users itself.
   MenuEntry.databaseModules => FinExSession.hasPermission('manage_users'),
   // /auth/password-reset-requests and /auth/audit-log: require_manager.

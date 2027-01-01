@@ -12,8 +12,9 @@ import 'package:mobile/session_context.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Drawer entries every signed-in user keeps: reading rates, their own
-/// cashbox, statement and closing, customers, and signing out.
+/// cashbox, statement and closing, customers, settings, and signing out.
 const _everyoneDrawer = [
+  'الإعدادات',
   'العملات',
   'أسعار التقييم المحاسبي',
   'الخزنة والصناديق',
@@ -29,7 +30,6 @@ const _attendance = 'دوامي';
 
 /// Drawer entries, each with the permission that shows it (null: managers only).
 const _guardedDrawer = <String, String?>{
-  'الإعدادات': 'manage_users',
   'وحدات قاعدة البيانات': 'manage_users',
   'طلبات إعادة تعيين كلمات المرور': null,
   'سجل التدقيق': null,
@@ -94,7 +94,6 @@ void main() {
 
     final drawer = await _drawerEntries(tester);
     for (final entry in [
-      'الإعدادات',
       'طلبات إعادة تعيين كلمات المرور',
       'سجل التدقيق',
       'حضور الموظفين',
@@ -350,6 +349,7 @@ void main() {
         MenuEntry.customers,
         MenuEntry.finance,
         MenuEntry.exchangeOperations,
+        MenuEntry.settings,
       });
     });
 
