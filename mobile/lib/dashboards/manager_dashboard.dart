@@ -7,6 +7,7 @@ import '../approvals_screen.dart';
 import '../attendance_screen.dart';
 import '../audit_logs_screen.dart';
 import '../password_reset_requests_screen.dart';
+import '../transfer_requests_screen.dart';
 import '../transfers_menu.dart';
 import '../outgoing_transfer_screen.dart';
 import '../incoming_transfer_screen.dart';
@@ -30,7 +31,7 @@ import '../notifications_panel.dart';
 import '../database_modules_screen.dart';
 import '../settings_screen.dart';
 import '../reports_screen.dart';
-import '../services/transfer_service.dart' show TransferView;
+import '../services/transfer_service.dart' show TransferService, TransferView;
 import '../transfer_store.dart';
 import '../currency_predictions_screen.dart';
 import '../services/cashbox_service.dart';
@@ -52,10 +53,12 @@ class ManagerDashboard extends StatefulWidget {
     this.payoutAuthorizationService,
     this.notificationService,
     this.employeeTransferService,
+    this.transferService,
   });
 
   final PayoutAuthorizationService? payoutAuthorizationService;
   final NotificationService? notificationService;
+  final TransferService? transferService;
   final EmployeeTransferService? employeeTransferService;
 
   @override
@@ -87,6 +90,12 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   int? _transferRequests;
   int _transferRequestsLoad = 0;
 
+  late final TransferService _transfers =
+      widget.transferService ?? TransferService();
+  /// Large transfers of employees that wait for a decision; null as above.
+  int? _largeTransfers;
+  int _largeTransfersLoad = 0;
+
   late final NotificationsController _notifications = NotificationsController(
     service: widget.notificationService,
     canPoll: () => mounted && _visible,
@@ -107,6 +116,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     refreshBalances();
     _refreshPayoutRequests();
     _refreshTransferRequests();
+    _refreshLargeTransfers();
     _notifications.refresh();
     _lifecycle = AppLifecycleListener(onResume: _notifications.refresh);
   }
@@ -130,6 +140,10 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         manager ? const AttendanceScreen() : const MyAttendanceScreen(),
       'password_reset_request' when manager =>
         const PasswordResetRequestsScreen(),
+      'transfer' => TransferRequestsScreen(
+        service: _transfers,
+        allStates: item.type == 'transfer_decision',
+      ),
       // The employee has no screen for it.
       'employee_transfer' when manager => EmployeeTransfersScreen(
         service: _employeeTransfers,
@@ -151,6 +165,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
       _notifications.refresh(),
       _refreshPayoutRequests(),
       _refreshTransferRequests(),
+      _refreshLargeTransfers(),
     ]);
   }
 
@@ -178,6 +193,30 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     }
     if (!mounted || load != _transferRequestsLoad) return;
     setState(() => _transferRequests = count);
+  }
+
+  Future<void> _refreshLargeTransfers() async {
+    if (!FinExSession.isManager) return;
+    final load = ++_largeTransfersLoad;
+    int? count;
+    try {
+      count = (await _transfers.approvals(status: 'pending')).length;
+    } catch (_) {
+      // As above.
+    }
+    if (!mounted || load != _largeTransfersLoad) return;
+    setState(() => _largeTransfers = count);
+  }
+
+  Future<void> _openTransferRequests() async {
+    Navigator.pop(context);
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => TransferRequestsScreen(service: _transfers),
+      ),
+    );
+    if (mounted) await _refreshLargeTransfers();
   }
 
   Future<void> _openEmployeeTransfers() async {
@@ -450,6 +489,13 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                       const ExchangeRecordsScreen(pendingOnly: true),
                     ),
                   ),
+                if (canSeeMenuEntry(MenuEntry.transferRequests))
+                  _drawerTile(
+                    'طلبات الحوالات',
+                    Icons.send_outlined,
+                    _openTransferRequests,
+                    count: _largeTransfers ?? 0,
+                  ),
                 if (canSeeMenuEntry(MenuEntry.payoutAuthorizations))
                   _drawerTile(
                     'موافقات صرف الحوالات',
@@ -584,6 +630,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         if (!open) return;
         _refreshPayoutRequests();
         _refreshTransferRequests();
+        _refreshLargeTransfers();
       },
       onEndDrawerChanged: (open) => _notifications.panelOpen = open,
 

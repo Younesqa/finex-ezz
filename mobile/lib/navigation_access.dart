@@ -19,6 +19,7 @@ enum MenuEntry {
   issueTransfer,
   payoutTransfer,
   payoutAuthorizations,
+  transferRequests,
   employeeTransfers,
   transfersMenu,
   ownCashbox,
@@ -59,6 +60,9 @@ bool canSeeMenuEntry(MenuEntry entry) => switch (entry) {
   MenuEntry.payoutAuthorizations => FinExSession.hasPermission(
     'payout_transfers',
   ),
+  // /transfers/approvals: issue_transfers. Employees see their own requests;
+  // only managers decide.
+  MenuEntry.transferRequests => FinExSession.hasPermission('issue_transfers'),
   // /api/employee-transfers: require_manager.
   MenuEntry.employeeTransfers => FinExSession.isManager,
   // /attendance/scan and /attendance/status: require_employee.

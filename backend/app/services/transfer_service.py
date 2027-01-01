@@ -18,6 +18,8 @@ from sqlalchemy.orm import Session
 from app.models.branch import Branch
 from app.core.config import settings
 from app.core.db_actor import act_as
+from app.core.db_retry import run_with_deadlock_retry
+from app.models.user import User
 
 
 logger = logging.getLogger(__name__)
@@ -437,6 +439,13 @@ TRANSFER_VIEW_SQL = """
         rb.branch_name AS receiving_branch_name,
         t.created_at,
         d.paid_at,
+        a.approval_status,
+        t.amount_usd,
+        requester.full_name AS requested_by_name,
+        a.requested_at,
+        reviewer.full_name AS reviewed_by_name,
+        a.reviewed_at,
+        a.review_notes,
         -- An account that was disabled just after its operation committed must still get
         -- the result; the function would refuse it, as if nothing had happened.
         CASE WHEN EXISTS (
@@ -455,6 +464,9 @@ TRANSFER_VIEW_SQL = """
     JOIN public.currencies cur ON cur.currency_id = t.from_currency_id
     JOIN public.branches sb ON sb.branch_id = d.sending_branch_id
     LEFT JOIN public.branches rb ON rb.branch_id = d.receiving_branch_id
+    LEFT JOIN public.approvals a ON a.transaction_id = t.transaction_id
+    LEFT JOIN public.users requester ON requester.user_id = a.requested_by
+    LEFT JOIN public.users reviewer ON reviewer.user_id = a.reviewed_by
     LEFT JOIN public.customers c
         ON c.customer_id = t.customer_id AND c.branch_id = :viewer_branch_id
     LEFT JOIN public.beneficiaries b
@@ -532,6 +544,65 @@ def list_branch_transfers(
         params,
     ).mappings()
     return [dict(row) for row in rows]
+
+
+def list_transfer_approvals(
+    db: Session,
+    *,
+    actor: User,
+    status: str | None = None,
+    before_id: int | None = None,
+    limit: int = 50,
+) -> list[dict]:
+    """Newest large transfers of the branch for its manager, else the actor's own."""
+    params = {
+        "viewer_branch_id": actor.branch_id,
+        "viewer_user_id": actor.user_id,
+        "manager": actor.role == "manager",
+        "status": status,
+        "before_id": before_id,
+        "limit": limit,
+    }
+    act_as(db, actor.user_id)
+    rows = db.execute(
+        text(TRANSFER_VIEW_SQL.format(
+            conditions="""
+                AND t.branch_id = :viewer_branch_id
+                AND (:manager OR t.user_id = :viewer_user_id)
+                AND (CAST(:before_id AS integer) IS NULL OR t.transaction_id < :before_id)
+                AND EXISTS (
+                    SELECT 1 FROM public.approvals x
+                    WHERE x.transaction_id = t.transaction_id
+                      AND (CAST(:status AS text) IS NULL OR x.approval_status = :status))
+            """,
+            limit="LIMIT :limit",
+            search="",
+        )),
+        params,
+    ).mappings()
+    return [dict(row) for row in rows]
+
+
+def decide_transfer(
+    db: Session, *, actor: User, transaction_id: int, approve: bool, reason: str | None
+) -> dict:
+    """Migration b4e8d1c7f935 checks who may decide, and that it happens once."""
+    actor_id = actor.user_id    # a retry starts with an empty session
+
+    def operation() -> None:
+        act_as(db, actor_id)
+        db.execute(
+            text("SELECT public.finex_api_decide_transfer(:id, :approve, :reason)"),
+            {"id": transaction_id, "approve": approve, "reason": reason},
+        )
+        db.commit()
+
+    try:
+        run_with_deadlock_retry(db, operation)
+    except Exception:
+        db.rollback()
+        raise
+    return get_transfer_view(db, transaction_id, actor_id)
 
 
 def list_transfer_currencies(db: Session, user_id: int) -> list[dict]:

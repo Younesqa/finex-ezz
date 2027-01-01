@@ -34,6 +34,7 @@ const _guardedDrawer = <String, String?>{
   'طلبات إعادة تعيين كلمات المرور': null,
   'سجل التدقيق': null,
   'طلبات موافقة الصرافة': null,
+  'طلبات الحوالات': 'issue_transfers',
   'موافقات صرف الحوالات': 'payout_transfers',
   'طلبات نقل الموظفين': null,
 };

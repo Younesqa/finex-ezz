@@ -58,6 +58,7 @@ class TransferView {
     required this.createdAt,
     required this.paidAt,
     required this.cashboxIds,
+    this.approvalStatus,
   });
 
   final int transactionId;
@@ -74,13 +75,20 @@ class TransferView {
   /// The employee's own cashbox in this currency.
   final List<int> cashboxIds;
 
+  /// Null when the transfer needed no approval of a manager.
+  final String? approvalStatus;
+
   String get total => formatCents(parseCents(amount)! + parseCents(fee)!);
-  bool get awaitsCollection => status == 'pending';
+  bool get awaitsApproval => status == 'pending' && approvalStatus == 'pending';
+  bool get awaitsCollection => status == 'pending' && !awaitsApproval;
+  bool get isRejected => status == 'rejected';
   bool get isPaid => payoutStatus == 'paid';
   bool get awaitsPayout => status == 'approved' && payoutStatus == 'pending';
 
   String get statusLabel => switch (status) {
+    'pending' when awaitsApproval => 'بانتظار موافقة مدير الفرع',
     'pending' => 'بانتظار التحصيل من المرسل',
+    'rejected' => 'رفضها مدير الفرع',
     'approved' when payoutStatus == 'pending' => 'محصّلة وبانتظار الصرف',
     'completed' => 'مصروفة للمستفيد',
     _ => status,
@@ -108,7 +116,38 @@ class TransferView {
         ? null
         : DateTime.parse(json['paid_at'] as String).toLocal(),
     cashboxIds: (json['cashbox_ids'] as List).cast<int>(),
+    approvalStatus: json['approval_status'] as String?,
   );
+}
+
+/// An employee's large transfer and what a manager of the branch decided.
+class TransferApproval {
+  TransferApproval.fromJson(Map<String, dynamic> json)
+    : transfer = TransferView.fromJson(json),
+      status = json['approval_status'] as String,
+      amountUsd = double.parse('${json['amount_usd']}').toStringAsFixed(2),
+      requestedBy = json['requested_by_name'] as String,
+      requestedAt = DateTime.parse(json['requested_at'] as String),
+      reviewedBy = json['reviewed_by_name'] as String?,
+      reviewedAt = json['reviewed_at'] == null
+          ? null
+          : DateTime.parse(json['reviewed_at'] as String),
+      reviewNotes = json['review_notes'] as String?;
+
+  static const statusLabels = {
+    'pending': 'بانتظار الموافقة',
+    'approved': 'تمت الموافقة',
+    'rejected': 'مرفوضة',
+  };
+
+  final TransferView transfer;
+  final String status, amountUsd, requestedBy;
+  final DateTime requestedAt;
+  final String? reviewedBy, reviewNotes;
+  final DateTime? reviewedAt;
+
+  bool get isPending => status == 'pending';
+  String get statusLabel => statusLabels[status] ?? status;
 }
 
 class CreateTransferRequest {
@@ -523,6 +562,48 @@ class TransferService {
       ),
     ),
     TransferView.fromJson,
+  );
+
+  /// Newest first: the branch's large transfers for its manager, otherwise the
+  /// employee's own ones. [beforeId] continues after the last one of a page.
+  Future<List<TransferApproval>> approvals({
+    String? status,
+    int? beforeId,
+  }) async => _list(
+    await _read(
+      () => _api.get(
+        Uri.parse('${ApiConfig.transfersEndpoint}/approvals').replace(
+          queryParameters: {
+            'status': ?status,
+            if (beforeId != null) 'before_id': '$beforeId',
+            'limit': '$listLimit',
+          },
+        ),
+      ),
+    ),
+    TransferApproval.fromJson,
+  );
+
+  /// Moves no money, and the backend accepts one decision only: no key needed.
+  Future<TransferApproval> decideApproval(
+    int transactionId, {
+    required bool approve,
+    String? reason,
+  }) async => TransferApproval.fromJson(
+    Map<String, dynamic>.from(
+      await _read(
+            () => _api.post(
+              Uri.parse(
+                '${ApiConfig.transfersEndpoint}/$transactionId/decision',
+              ),
+              body: {
+                'decision': approve ? 'approve' : 'reject',
+                'reason': ?reason,
+              },
+            ),
+          )
+          as Map,
+    ),
   );
 
   Future<TransferView> findByReference(String reference) async {

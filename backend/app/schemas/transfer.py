@@ -1,8 +1,9 @@
 ﻿from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class TransferCreate(BaseModel):
@@ -66,6 +67,39 @@ class TransferView(BaseModel):
     paid_at: datetime | None
     # Active cashboxes of the caller's branch in this currency, without balances.
     cashbox_ids: list[int]
+    # Null when the transfer needed no approval. It is collected only once 'approved'.
+    approval_status: str | None
+
+
+TransferApprovalStatus = Literal["pending", "approved", "rejected"]
+
+
+class TransferApprovalView(TransferView):
+    """A large transfer of an employee, for the managers of the branch and the employee."""
+
+    approval_status: TransferApprovalStatus
+    amount_usd: Decimal
+    requested_by_name: str
+    requested_at: datetime
+    reviewed_by_name: str | None
+    reviewed_at: datetime | None
+    review_notes: str | None
+
+
+class TransferDecision(BaseModel):
+    decision: Literal["approve", "reject"]
+    reason: str | None = Field(default=None, max_length=500)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _check_reason(self):
+        self.reason = (self.reason or "").strip() or None
+        if self.reason is None and self.decision == "approve":
+            return self
+        if len(self.reason or "") < 5:
+            raise ValueError("السبب مطلوب (من 5 إلى 500 حرف).")
+        return self
 
 
 class TransferCurrency(BaseModel):

@@ -1,19 +1,26 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Path, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 from uuid import UUID
 
-from app.core.permissions import require_any_permission, require_permission
+from app.core.permissions import (
+    require_any_permission,
+    require_manager,
+    require_permission,
+)
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.transfer import (
+    TransferApprovalView,
+    TransferApprovalStatus,
     TransferCreate,
     TransferCollectCreate,
     TransferPayoutCreate,
     TransferCreateResponse,
     TransferCurrency,
+    TransferDecision,
     TransferOperationResponse,
     TransferView,
 )
@@ -102,6 +109,18 @@ def payout_branch_refusal(exc: SQLAlchemyError) -> HTTPException | None:
     return HTTPException(*refusal) if refusal else None
 
 
+_RULE_REFUSALS = {
+    "transfer_approval_pending": (
+        409, "الحوالة بانتظار موافقة مدير الفرع، ولا يمكن تحصيلها قبل ذلك."),
+    "transfer_approval_rejected": (409, "رفض مدير الفرع هذه الحوالة، ولا يمكن تحصيلها."),
+    "approval_not_configured": (
+        409, "حد الموافقة على الحوالات غير مضبوط في إعدادات النظام."),
+    "already_decided": (409, "تمت معالجة هذا الطلب مسبقاً."),
+    "reason_required": (409, "السبب مطلوب (من 5 إلى 500 حرف)."),
+    "request_not_found": (404, "طلب الحوالة غير موجود في فرعك."),
+}
+
+
 def handle_database_error(exc: SQLAlchemyError):
     original = getattr(exc, "orig", None)
     sqlstate = getattr(original, "sqlstate", None)
@@ -117,6 +136,11 @@ def handle_database_error(exc: SQLAlchemyError):
             status_code=status.HTTP_409_CONFLICT,
             detail="This operation conflicts with an existing record",
         ) from exc
+
+    if sqlstate in ("FX404", "FX409"):
+        refusal = _RULE_REFUSALS.get(original.diag.message_primary)
+        if refusal is not None:
+            raise HTTPException(*refusal) from exc
 
     # Missing, inactive or of another branch: the answer does not say which.
     if (
@@ -206,6 +230,40 @@ def list_transfer_currencies(
     current_user: User = Depends(require_permission("issue_transfers")),
 ):
     return service.list_transfer_currencies(db, current_user.user_id)
+
+
+@router.get("/approvals", response_model=list[TransferApprovalView])
+def list_transfer_approvals(
+    status: TransferApprovalStatus | None = None,
+    before_id: int | None = Query(default=None, gt=0, le=2**31 - 1),
+    limit: int = Query(default=50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("issue_transfers")),
+):
+    """Large transfers: the branch's for a manager, for an employee the own ones."""
+    return service.list_transfer_approvals(
+        db, actor=current_user, status=status, before_id=before_id, limit=limit
+    )
+
+
+@router.post("/{transaction_id}/decision", response_model=TransferApprovalView)
+def decide_transfer(
+    payload: TransferDecision,
+    transaction_id: int = Path(gt=0, le=2**31 - 1),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_manager),
+):
+    """No money moves: an approved transfer is then collected as any other."""
+    try:
+        return service.decide_transfer(
+            db,
+            actor=current_user,
+            transaction_id=transaction_id,
+            approve=payload.decision == "approve",
+            reason=payload.reason,
+        )
+    except SQLAlchemyError as exc:
+        handle_database_error(exc)
 
 
 @router.get("/reference/{reference}", response_model=TransferView)

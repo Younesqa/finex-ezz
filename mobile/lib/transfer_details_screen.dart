@@ -75,6 +75,9 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
       FinExSession.hasPermission('issue_transfers') &&
       FinExSession.branchId == '${_transfer.sendingBranchId}';
 
+  /// Neither collected nor allowed to be: nothing to hand to a customer yet.
+  bool get _notIssued => _transfer.awaitsApproval || _transfer.isRejected;
+
   bool get _canPayout =>
       _transfer.awaitsPayout && FinExSession.hasPermission('payout_transfers');
 
@@ -129,6 +132,47 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
       if (mounted) setState(() => _authorizationLoading = false);
     }
   }
+
+  /// Reads the transfer again: the manager may have decided.
+  Future<void> _refreshApproval() async {
+    setState(() {
+      _processing = true;
+      _error = null;
+    });
+    try {
+      final transfer = await _service.findByReference(_transfer.reference);
+      if (!mounted) return;
+      _transfer = transfer;
+      _cashboxId = transfer.cashboxIds.firstOrNull;
+    } on TransferException catch (error) {
+      _error = error.message;
+    } finally {
+      if (mounted) setState(() => _processing = false);
+    }
+  }
+
+  Widget _awaitsApproval() => Card(
+    key: const ValueKey('awaits-approval'),
+    color: context.colors.notice,
+    child: Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'أُرسل طلب الموافقة إلى مدير الفرع بسبب قيمة الحوالة. '
+            'لا تستلم المبلغ من المرسل قبل الموافقة.',
+            textAlign: TextAlign.right,
+          ),
+          TextButton.icon(
+            onPressed: _processing ? null : _refreshApproval,
+            icon: const Icon(Icons.refresh),
+            label: const Text('تحديث الحالة'),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Future<void> _requestAuthorization() async {
     final reason = await askPayoutReason(
@@ -480,7 +524,7 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
         actions: [
           IconButton(
             tooltip: 'طباعة',
-            onPressed: _print,
+            onPressed: _notIssued ? null : _print,
             icon: const Icon(Icons.print_outlined),
           ),
         ],
@@ -535,7 +579,10 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
                     ),
                     const SizedBox(height: 8),
                     Chip(label: Text(_transfer.statusLabel)),
-                    if (widget.qrToken != null && !_transfer.isPaid) _qr(),
+                    if (widget.qrToken != null &&
+                        !_transfer.isPaid &&
+                        !_notIssued)
+                      _qr(),
                     const SizedBox(height: 10),
                     _line('المرسل', _transfer.senderName ?? '-'),
                     _line('الفرع المرسل', _transfer.sendingBranchName),
@@ -572,7 +619,9 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
                   style: TextStyle(color: context.colors.danger),
                 ),
               ),
-            if (_canCollect)
+            if (_transfer.awaitsApproval)
+              _awaitsApproval()
+            else if (_canCollect)
               _action(TransferOperationType.collect)
             else if (_needsAuthorization)
               _payoutElsewhere()
