@@ -511,7 +511,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               },
             ),
             const SizedBox(height: 8),
-            const Text('الحوالات التي أصدرتها في هذه الجلسة وأكدها الخادم.',
+            const Text('الحوالات التي أصدرتها في هذه الجلسة.',
               textAlign: TextAlign.right,
               style: TextStyle(fontSize: 11, color: Colors.black54)),
           ],

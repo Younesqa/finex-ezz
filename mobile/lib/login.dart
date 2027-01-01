@@ -397,7 +397,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 20),
                   const Text(
-                    'حسابات الموظفين تُنشأ بواسطة مدير النظام',
+                    'حسابات الموظفين تُنشأ بواسطة مدير الفرع',
                     textDirection: TextDirection.rtl,
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.white54, fontSize: 12),

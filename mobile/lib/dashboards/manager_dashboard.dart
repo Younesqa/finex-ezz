@@ -944,7 +944,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
             ),
             const SizedBox(height: 8),
             Text(
-              'الحوالات التي أصدرتها في هذه الجلسة وأكدها الخادم.',
+              'الحوالات التي أصدرتها في هذه الجلسة.',
               textAlign: TextAlign.right,
               style: TextStyle(fontSize: 11, color: context.colors.muted),
             ),
