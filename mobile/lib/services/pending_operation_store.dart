@@ -12,7 +12,9 @@ enum TransferOperationType {
   payout('payout_transfer'),
   exchange('create_exchange'),
   expense('pay_expense'),
-  customerVoucher('post_customer_voucher');
+  customerVoucher('post_customer_voucher'),
+  vaultRequest('request_vault_movement'),
+  vaultCapital('deposit_vault_capital');
 
   const TransferOperationType(this.wireName);
 

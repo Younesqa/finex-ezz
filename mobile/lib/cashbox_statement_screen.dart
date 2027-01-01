@@ -2,14 +2,16 @@ import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
 import 'services/cashbox_service.dart';
+import 'services/vault_service.dart';
 
-/// Movements of one employee's cashbox, with separate totals for each currency.
+/// Movements of one employee's cashbox, or of the [vault], with separate totals for each currency.
 class CashboxStatementScreen extends StatefulWidget {
   const CashboxStatementScreen({
     super.key,
     this.service,
     this.userId,
     this.employeeName,
+    this.vault,
   });
 
   final CashboxService? service;
@@ -17,6 +19,9 @@ class CashboxStatementScreen extends StatefulWidget {
   /// Null for the signed-in employee.
   final int? userId;
   final String? employeeName;
+
+  /// Shows the vault of the branch instead of a cashbox.
+  final VaultService? vault;
 
   @override
   State<CashboxStatementScreen> createState() => _CashboxStatementScreenState();
@@ -52,14 +57,25 @@ class _CashboxStatementScreenState extends State<CashboxStatementScreen> {
     String? failure;
     try {
       final to = _to;
-      statement = await _service.getStatement(
-        userId: widget.userId,
-        currencyCode: _currency,
-        from: _from,
-        to: to == null ? null : DateTime(to.year, to.month, to.day + 1),
-        skip: _movements.length,
-      );
+      final end = to == null ? null : DateTime(to.year, to.month, to.day + 1);
+      statement = await switch (widget.vault) {
+        final vault? => vault.statement(
+          currencyCode: _currency,
+          from: _from,
+          to: end,
+          skip: _movements.length,
+        ),
+        null => _service.getStatement(
+          userId: widget.userId,
+          currencyCode: _currency,
+          from: _from,
+          to: end,
+          skip: _movements.length,
+        ),
+      };
     } on CashboxException catch (error) {
+      failure = error.message;
+    } on TransferException catch (error) {
       failure = error.message;
     }
     // The filter may have changed meanwhile.
@@ -102,7 +118,13 @@ class _CashboxStatementScreenState extends State<CashboxStatementScreen> {
     return Scaffold(
       backgroundColor: context.colors.background,
       appBar: AppBar(
-        title: Text(name == null ? 'كشف حركة صندوقي' : 'كشف صندوق $name'),
+        title: Text(
+          widget.vault != null
+              ? 'كشف حساب الخزنة'
+              : name == null
+              ? 'كشف حركة صندوقي'
+              : 'كشف صندوق $name',
+        ),
         centerTitle: true,
         backgroundColor: context.colors.bar,
         foregroundColor: Colors.white,
@@ -266,6 +288,8 @@ class _CashboxStatementScreenState extends State<CashboxStatementScreen> {
             '${_date(time)} ${_two(time.hour)}:${_two(time.minute)}',
             'الرصيد بعدها: ${movement.balanceAfter} ${movement.currencyCode}',
             'المنفذ: ${movement.performedBy}',
+            if (widget.vault != null && movement.notes != null)
+              'البيان: ${movement.notes}',
             if (movement.transferReference != null)
               'الحوالة: ${movement.transferReference}',
             if (movement.journalEntryNumber != null)

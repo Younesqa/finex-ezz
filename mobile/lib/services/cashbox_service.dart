@@ -79,6 +79,7 @@ class CashboxMovement {
       balanceAfter = json['balance_after'] as String,
       createdAt = DateTime.parse(json['created_at'] as String).toLocal(),
       performedBy = json['performed_by'] as String,
+      notes = json['notes'] as String?,
       transferReference = json['transfer_reference'] as String?,
       journalEntryNumber = json['journal_entry_number'] as String?;
 
@@ -88,7 +89,7 @@ class CashboxMovement {
   final String amount, balanceAfter;
   final DateTime createdAt;
   final String performedBy;
-  final String? transferReference, journalEntryNumber;
+  final String? notes, transferReference, journalEntryNumber;
 }
 
 class CashboxStatement {

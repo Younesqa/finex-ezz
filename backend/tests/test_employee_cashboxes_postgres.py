@@ -212,8 +212,9 @@ def test_nobody_can_collect_or_pay_with_another_cashbox(staff, api):  # noqa: F8
     env = staff
     colleague, manager = env.user(env.colleague_id), env.user(env.sender.user_id)
     branch_box = env.execute(
-        """INSERT INTO cashboxes (branch_id, currency_id, balance)
-           VALUES (:b, :c, 5000) RETURNING cashbox_id""",
+        """UPDATE cashboxes SET balance = 5000
+           WHERE branch_id = :b AND currency_id = :c AND user_id IS NULL
+           RETURNING cashbox_id""",
         b=env.sender.branch_id, c=env.currencies["USD"])
     transfer = issue(env, api, colleague)
     path = f"/transfers/{transfer['transaction_id']}"

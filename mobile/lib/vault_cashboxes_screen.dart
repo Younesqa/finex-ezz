@@ -1,112 +1,134 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'app_theme.dart';
 import 'cashbox_balances_screen.dart';
 import 'cashbox_statement_screen.dart';
 import 'cashboxes_screen.dart';
+import 'services/vault_service.dart';
 import 'session_context.dart';
-import 'services/branch_service.dart';
-import 'services/api_errors.dart';
+import 'vault_movement_screen.dart';
+import 'vault_requests_screen.dart';
 
+/// The vault of the branch and the cashboxes of its employees.
 class VaultCashboxesScreen extends StatelessWidget {
-  const VaultCashboxesScreen({super.key});
+  const VaultCashboxesScreen({super.key, this.service});
+
+  final VaultService? service;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('الخزنة والصناديق'),
-      backgroundColor: context.colors.bar,
-      foregroundColor: Colors.white,
-    ),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        const _SessionCard(),
-        const SizedBox(height: 12),
-        const _Notice(
-          'أرصدة الصناديق وكشوف حركتها حقيقية من الخادم. واجهات الخزنة الداخلية للمعاينة فقط ولم تُربط بعد.',
+  Widget build(BuildContext context) {
+    final manager = FinExSession.isManager;
+    // GET /cashboxes/vault: require_permission("manage_cashboxes").
+    final seesVault = FinExSession.hasPermission('manage_cashboxes');
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('الخزنة والصناديق'),
+          backgroundColor: context.colors.bar,
+          foregroundColor: Colors.white,
         ),
-        const SizedBox(height: 12),
-        _item(
-          context,
-          'إضافة مبالغ من الخزنة',
-          Icons.add_circle_outline,
-          const _VaultMovementScreen(fromVault: true),
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            _session(context),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: context.colors.notice,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                manager
+                    ? 'حركاتك بين الخزنة وصندوقك تُنفّذ فوراً. '
+                          'طلبات الموظفين تنتظر موافقتك.'
+                    : 'يُرسل طلبك إلى مدير الفرع، ولا يتحرك أي مبلغ قبل موافقته.',
+                style: TextStyle(color: context.colors.onNotice),
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (seesVault)
+              _item(
+                context,
+                'أرصدة الخزنة',
+                Icons.account_balance_outlined,
+                () => VaultBalancesScreen(service: service),
+              ),
+            _item(
+              context,
+              'إضافة مبالغ من الخزنة',
+              Icons.add_circle_outline,
+              () => VaultMovementScreen(
+                operation: VaultOperation.issue,
+                service: service,
+              ),
+            ),
+            _item(
+              context,
+              'إعادة مبالغ إلى الخزنة',
+              Icons.keyboard_return,
+              () => VaultMovementScreen(
+                operation: VaultOperation.giveBack,
+                service: service,
+              ),
+            ),
+            _item(
+              context,
+              'طلبات الخزنة',
+              Icons.rule,
+              () => VaultRequestsScreen(service: service),
+            ),
+            if (seesVault)
+              _item(
+                context,
+                'كشف حساب الخزنة',
+                Icons.menu_book_outlined,
+                () => CashboxStatementScreen(vault: service ?? VaultService()),
+              ),
+            _item(
+              context,
+              'أرصدة صندوقي',
+              Icons.account_balance_wallet_outlined,
+              () => const CashboxBalancesScreen(),
+            ),
+            _item(
+              context,
+              'كشف حركة صندوقي حسب العملة',
+              Icons.receipt_long_outlined,
+              () => const CashboxStatementScreen(),
+            ),
+            if (manager)
+              _item(
+                context,
+                'صناديق موظفي الفرع',
+                Icons.groups_outlined,
+                () => const CashboxesScreen(),
+              ),
+          ],
         ),
-        _item(
-          context,
-          'إعادة مبالغ إلى الخزنة',
-          Icons.keyboard_return,
-          const _VaultMovementScreen(fromVault: false),
-        ),
-        _item(
-          context,
-          'أرصدة صندوقي',
-          Icons.account_balance_wallet_outlined,
-          const CashboxBalancesScreen(),
-        ),
-        if (FinExSession.isManager)
-          _item(
-            context,
-            'صناديق موظفي الفرع',
-            Icons.groups_outlined,
-            const CashboxesScreen(),
-          ),
-        _item(
-          context,
-          'كشف حركة صندوقي حسب العملة',
-          Icons.receipt_long_outlined,
-          const CashboxStatementScreen(),
-        ),
-        _item(
-          context,
-          'كشف حساب الخزنة الداخلية',
-          Icons.account_balance_outlined,
-          const _VaultStatementScreen(),
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 
   Widget _item(
     BuildContext context,
     String label,
     IconData icon,
-    Widget screen,
+    Widget Function() screen,
   ) => Card(
     child: ListTile(
       leading: Icon(icon, color: context.colors.ink),
-      title: Text(label, textDirection: TextDirection.rtl),
+      title: Text(label),
       trailing: const Icon(Icons.chevron_right),
-      onTap: () =>
-          Navigator.push(context, MaterialPageRoute(builder: (_) => screen)),
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute<void>(builder: (_) => screen()),
+      ),
     ),
   );
-}
 
-class _Notice extends StatelessWidget {
-  final String message;
-  const _Notice(this.message);
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(13),
-    decoration: BoxDecoration(
-      color: context.colors.notice,
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Text(
-      message,
-      textDirection: TextDirection.rtl,
-      style: TextStyle(color: context.colors.onNotice),
-    ),
-  );
-}
-
-class _SessionCard extends StatelessWidget {
-  const _SessionCard();
-  @override
-  Widget build(BuildContext context) => Card(
+  Widget _session(BuildContext context) => Card(
     child: Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -114,17 +136,15 @@ class _SessionCard extends StatelessWidget {
         children: [
           Text(
             'بيانات الجلسة',
-            textDirection: TextDirection.rtl,
-            style: TextStyle(fontWeight: FontWeight.bold, color: context.colors.ink),
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: context.colors.ink,
+            ),
           ),
           const SizedBox(height: 8),
-          Text(
-            'الموظف: ${FinExSession.username ?? 'غير موثّق'}',
-            textDirection: TextDirection.rtl,
-          ),
+          Text('الموظف: ${FinExSession.username ?? 'غير موثّق'}'),
           Text(
             'الفرع: ${FinExSession.hasVerifiedBranch ? (FinExSession.branchName ?? FinExSession.branchId!) : 'لم يُحدد من الخادم'}',
-            textDirection: TextDirection.rtl,
           ),
         ],
       ),
@@ -132,290 +152,123 @@ class _SessionCard extends StatelessWidget {
   );
 }
 
-class _VaultMovementScreen extends StatefulWidget {
-  final bool fromVault;
-  const _VaultMovementScreen({required this.fromVault});
+/// What the vault holds. New capital is deposited from here.
+class VaultBalancesScreen extends StatefulWidget {
+  const VaultBalancesScreen({super.key, this.service});
+
+  final VaultService? service;
+
   @override
-  State<_VaultMovementScreen> createState() => _VaultMovementScreenState();
+  State<VaultBalancesScreen> createState() => _VaultBalancesScreenState();
 }
 
-class _VaultMovementScreenState extends State<_VaultMovementScreen> {
-  String currency = 'USD';
-  final amount = TextEditingController();
-  final notes = TextEditingController();
-  @override
-  void dispose() {
-    amount.dispose();
-    notes.dispose();
-    super.dispose();
-  }
+class _VaultBalancesScreenState extends State<VaultBalancesScreen> {
+  late final VaultService _service = widget.service ?? VaultService();
+  List<VaultBalance>? _balances;
+  String? _error;
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      backgroundColor: context.colors.bar,
-      foregroundColor: Colors.white,
-      title: Text(
-        widget.fromVault ? 'إضافة مبالغ من الخزنة' : 'إعادة مبالغ إلى الخزنة',
-      ),
-    ),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        const _Notice(
-          'حركة داخل الفرع نفسه فقط. يلزم صندوق نشط وصلاحية وخزنة مرتبطة بالفرع ورصيد كافٍ، مع تسجيل الطرفين محاسبياً في عملية واحدة عبر الخادم.',
-        ),
-        const SizedBox(height: 12),
-        const _SessionCard(),
-        const SizedBox(height: 12),
-        Text(
-          widget.fromVault
-              ? 'من: خزنة الفرع ← إلى: صندوق الموظف'
-              : 'من: صندوق الموظف ← إلى: خزنة الفرع',
-          textDirection: TextDirection.rtl,
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 14),
-        DropdownButtonFormField<String>(
-          initialValue: currency,
-          decoration: const InputDecoration(
-            labelText: 'العملة',
-            border: OutlineInputBorder(),
-          ),
-          items: [
-            'USD',
-            'ILS',
-            'JOD',
-            'EUR',
-          ].map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
-          onChanged: (v) => setState(() => currency = v!),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: amount,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'^\d*(?:\.\d{0,2})?$')),
-          ],
-          decoration: const InputDecoration(
-            labelText: 'المبلغ',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: notes,
-          maxLines: 2,
-          decoration: const InputDecoration(
-            labelText: 'البيان / ملاحظات',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 16),
-        FilledButton(
-          onPressed: null,
-          child: Text(
-            widget.fromVault
-                ? 'إرسال طلب التغذية — بانتظار ربط الخادم'
-                : 'إرسال طلب الإعادة — بانتظار ربط الخادم',
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-class _VaultStatementScreen extends StatefulWidget {
-  const _VaultStatementScreen();
-  @override
-  State<_VaultStatementScreen> createState() => _VaultStatementScreenState();
-}
-
-class _VaultStatementScreenState extends State<_VaultStatementScreen> {
-  String currency = 'ALL';
-  int? branchId;
-  DateTime from = DateTime(DateTime.now().year, DateTime.now().month, 1);
-  DateTime to = DateTime.now();
-  bool searched = false;
-  String? _branchLoadError;
-  String dateText(DateTime d) =>
-      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   @override
   void initState() {
     super.initState();
-    _loadBranches();
+    _load();
   }
 
-  Future<void> _loadBranches() async {
+  Future<void> _load() async {
+    List<VaultBalance>? balances;
+    String? failure;
     try {
-      await BranchDirectory.refresh(force: true);
-    } catch (error) {
-      if (mounted) setState(() => _branchLoadError = errorMessage(error));
+      balances = await _service.balances();
+    } on TransferException catch (error) {
+      failure = error.message;
     }
+    if (!mounted) return;
+    setState(() {
+      // No old balance is shown as if it were the present one.
+      _balances = balances;
+      _error = failure;
+    });
   }
 
-  Future<void> chooseDate(bool isFrom) async {
-    final selected = await showDatePicker(
-      context: context,
-      initialDate: isFrom ? from : to,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
+  Future<void> _deposit() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => VaultMovementScreen(
+          operation: VaultOperation.capital,
+          service: _service,
+        ),
+      ),
     );
-    if (selected != null && mounted) {
-      setState(() {
-        if (isFrom) {
-          from = selected;
-        } else {
-          to = selected;
-        }
-        searched = false;
-      });
-    }
+    if (mounted) await _load();
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('كشف حساب الخزنة الداخلية'),
-      backgroundColor: context.colors.bar,
-      foregroundColor: Colors.white,
-    ),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        const _SessionCard(),
-        const SizedBox(height: 12),
-        const _Notice(
-          'الكشف يعرض الحركات الحقيقية فقط بعد الربط بالخادم. PDF وExcel غير متاحين قبل تحميل نتائج موثّقة.',
-        ),
-        const SizedBox(height: 16),
-        if (FinExSession.isManager) ...[
-          if (_branchLoadError != null)
-            _Notice('تعذر تحميل الفروع: $_branchLoadError'),
-          const SizedBox(height: 12),
-          ValueListenableBuilder<List<BranchRecord>>(
-            valueListenable: BranchDirectory.records,
-            builder: (context, branches, _) => DropdownButtonFormField<int>(
-              initialValue:
-                  branches.where((b) => b.active).any((b) => b.id == branchId)
-                  ? branchId
-                  : null,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'الفرع',
-                border: OutlineInputBorder(),
-              ),
-              items: branches
-                  .where((b) => b.active)
-                  .map(
-                    (b) => DropdownMenuItem(value: b.id, child: Text(b.name)),
-                  )
-                  .toList(),
-              onChanged: (v) => setState(() {
-                branchId = v;
-                searched = false;
-              }),
-            ),
-          ),
-          const SizedBox(height: 12),
-        ] else ...[
-          const Text(
-            'نطاق الكشف: خزنة فرعي فقط',
-            textDirection: TextDirection.rtl,
-          ),
-          const SizedBox(height: 12),
-        ],
-        DropdownButtonFormField<String>(
-          initialValue: currency,
-          decoration: const InputDecoration(
-            labelText: 'عملة الكشف',
-            border: OutlineInputBorder(),
-          ),
-          items: ['ALL', 'USD', 'ILS', 'JOD', 'EUR']
-              .map(
-                (c) => DropdownMenuItem(
-                  value: c,
-                  child: Text(c == 'ALL' ? 'جميع العملات' : c),
-                ),
-              )
-              .toList(),
-          onChanged: (v) => setState(() {
-            currency = v!;
-            searched = false;
-          }),
-        ),
-        const SizedBox(height: 12),
-        Row(
+  Widget build(BuildContext context) => Directionality(
+    textDirection: TextDirection.rtl,
+    child: Scaffold(
+      backgroundColor: context.colors.background,
+      appBar: AppBar(
+        title: const Text('أرصدة الخزنة'),
+        centerTitle: true,
+        backgroundColor: context.colors.bar,
+        foregroundColor: Colors.white,
+      ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
           children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => chooseDate(true),
-                icon: const Icon(Icons.calendar_month),
-                label: Text('من ${dateText(from)}'),
+            if (_balances == null && _error == null)
+              const LinearProgressIndicator(),
+            if (_error != null)
+              ListTile(
+                title: Text(
+                  _error!,
+                  style: TextStyle(color: context.colors.danger),
+                ),
+                trailing: IconButton(
+                  tooltip: 'إعادة المحاولة',
+                  onPressed: _load,
+                  icon: const Icon(Icons.refresh),
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => chooseDate(false),
-                icon: const Icon(Icons.calendar_month),
-                label: Text('إلى ${dateText(to)}'),
+            for (final (id: _, :balance) in _balances ?? const <VaultBalance>[])
+              Card(
+                color: context.colors.surface,
+                child: ListTile(
+                  key: ValueKey('vault-${balance.currency}'),
+                  title: Text(balance.currency),
+                  subtitle: balance.enabled
+                      ? null
+                      : Text(
+                          'غير مفعّلة محاسبياً: لا يوجد سعر تقييم رسمي سارٍ',
+                          style: TextStyle(color: context.colors.danger),
+                        ),
+                  trailing: Text(
+                    '${balance.amount} ${balance.currency}',
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: context.colors.ink,
+                    ),
+                  ),
+                ),
               ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _deposit,
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.gold,
+                foregroundColor: AppColors.onGold,
+              ),
+              icon: const Icon(Icons.savings_outlined),
+              label: const Text('إيداع رأس مال في الخزنة'),
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-            backgroundColor: AppColors.gold,
-            foregroundColor: AppColors.onGold,
-          ),
-          onPressed:
-              from.isAfter(to) || (FinExSession.isManager && branchId == null)
-              ? null
-              : () => setState(() => searched = true),
-          icon: const Icon(Icons.search),
-          label: const Text('عرض كشف الحساب'),
-        ),
-        if (from.isAfter(to))
-          Padding(
-            padding: EdgeInsets.all(8),
-            child: Text(
-              'تاريخ البداية يجب ألا يتجاوز تاريخ النهاية',
-              style: TextStyle(color: context.colors.danger),
-            ),
-          ),
-        const SizedBox(height: 20),
-        if (searched) ...[
-          const Text(
-            'لكل عملة: الرصيد الافتتاحي | الحركات الواردة | الحركات الصادرة | الرصيد الختامي',
-            textDirection: TextDirection.rtl,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 12),
-          const Center(child: Text('لا توجد بيانات محمّلة من الخادم')),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: null,
-                  icon: Icon(Icons.picture_as_pdf),
-                  label: Text('PDF'),
-                ),
-              ),
-              SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: null,
-                  icon: Icon(Icons.table_chart),
-                  label: Text('Excel'),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ],
+      ),
     ),
   );
 }

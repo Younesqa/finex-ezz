@@ -22,6 +22,7 @@ import '../login.dart';
 import '../navigation_access.dart';
 import '../cashbox_closing_screen.dart';
 import '../vault_cashboxes_screen.dart';
+import '../vault_requests_screen.dart';
 import '../cashbox_balances_screen.dart';
 import '../my_attendance_screen.dart';
 import '../finance_screen.dart';
@@ -32,6 +33,7 @@ import '../database_modules_screen.dart';
 import '../settings_screen.dart';
 import '../reports_screen.dart';
 import '../services/transfer_service.dart' show TransferService, TransferView;
+import '../services/vault_service.dart' show VaultService;
 import '../transfer_store.dart';
 import '../currency_predictions_screen.dart';
 import '../services/cashbox_service.dart';
@@ -54,11 +56,13 @@ class ManagerDashboard extends StatefulWidget {
     this.notificationService,
     this.employeeTransferService,
     this.transferService,
+    this.vaultService,
   });
 
   final PayoutAuthorizationService? payoutAuthorizationService;
   final NotificationService? notificationService;
   final TransferService? transferService;
+  final VaultService? vaultService;
   final EmployeeTransferService? employeeTransferService;
 
   @override
@@ -92,6 +96,10 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
 
   late final TransferService _transfers =
       widget.transferService ?? TransferService();
+  int? _vaultRequests;
+  int _vaultRequestsLoad = 0;
+  late final VaultService _vault = widget.vaultService ?? VaultService();
+
   /// Large transfers of employees that wait for a decision; null as above.
   int? _largeTransfers;
   int _largeTransfersLoad = 0;
@@ -143,6 +151,10 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
       'transfer' => TransferRequestsScreen(
         service: _transfers,
         allStates: item.type == 'transfer_decision',
+      ),
+      'vault_request' => VaultRequestsScreen(
+        service: _vault,
+        allStates: item.type == 'vault_decision',
       ),
       // The employee has no screen for it.
       'employee_transfer' when manager => EmployeeTransfersScreen(
@@ -206,6 +218,19 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     }
     if (!mounted || load != _largeTransfersLoad) return;
     setState(() => _largeTransfers = count);
+  }
+
+  Future<void> _refreshVaultRequests() async {
+    if (!FinExSession.isManager) return;
+    final load = ++_vaultRequestsLoad;
+    int? count;
+    try {
+      count = (await _vault.requests(status: 'pending')).length;
+    } catch (_) {
+      // As above.
+    }
+    if (!mounted || load != _vaultRequestsLoad) return;
+    setState(() => _vaultRequests = count);
   }
 
   Future<void> _openTransferRequests() async {
@@ -525,7 +550,8 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                   _drawerTile(
                     'الخزنة والصناديق',
                     Icons.account_balance_wallet_outlined,
-                    () => _drawerOpen(const VaultCashboxesScreen()),
+                    () => _drawerOpen(VaultCashboxesScreen(service: _vault)),
+                    count: _vaultRequests ?? 0,
                   ),
                 if (canSeeMenuEntry(MenuEntry.customers))
                   _drawerTile(
@@ -631,6 +657,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         _refreshPayoutRequests();
         _refreshTransferRequests();
         _refreshLargeTransfers();
+        _refreshVaultRequests();
       },
       onEndDrawerChanged: (open) => _notifications.panelOpen = open,
 

@@ -45,6 +45,7 @@ import 'package:mobile/reports_screen.dart';
 import 'package:mobile/services/attendance_service.dart';
 import 'package:mobile/services/auth_service.dart';
 import 'package:mobile/services/customer_service.dart';
+import 'package:mobile/services/vault_service.dart' show VaultService;
 import 'package:mobile/session_context.dart';
 import 'package:mobile/settings_screen.dart';
 import 'package:mobile/system_settings_screen.dart';
@@ -58,6 +59,8 @@ import 'package:mobile/users_screen.dart';
 import 'package:mobile/vouchers_screen.dart';
 import 'package:mobile/valuation_rates_screen.dart';
 import 'package:mobile/vault_cashboxes_screen.dart';
+import 'package:mobile/vault_movement_screen.dart';
+import 'package:mobile/vault_requests_screen.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -140,6 +143,11 @@ final _screens = <String, Widget Function()>{
   'cashbox statement': () => const CashboxStatementScreen(),
   'cashbox closing': () => const CashboxClosingScreen(),
   'vault': () => const VaultCashboxesScreen(),
+  'vault balances': () => const VaultBalancesScreen(),
+  'vault movement': () =>
+      const VaultMovementScreen(operation: VaultOperation.issue),
+  'vault requests': () => const VaultRequestsScreen(),
+  'vault statement': () => CashboxStatementScreen(vault: VaultService()),
   'finance': () => const FinanceScreen(),
   'expense': () => const ExpenseScreen(),
   'vouchers': () => const VouchersScreen(),

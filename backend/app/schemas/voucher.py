@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 VoucherKind = Literal[
     "expense", "tax", "capital", "exchange", "transfer_collect", "transfer_payout",
-    "customer_voucher", "expense_void", "opening_balance", "opening_void",
+    "customer_voucher", "expense_void", "opening_balance", "opening_void", "vault",
 ]
 
 CustomerVoucherPurpose = Literal[

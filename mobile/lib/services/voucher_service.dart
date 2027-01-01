@@ -70,6 +70,7 @@ const voucherKinds = {
   'expense_void': 'إلغاء مصروف',
   'opening_balance': 'رصيد افتتاحي',
   'opening_void': 'إلغاء رصيد افتتاحي',
+  'vault': 'حركة خزنة',
 };
 
 /// A posted entry that moved cash. Amounts stay decimal strings.

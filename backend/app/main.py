@@ -27,6 +27,7 @@ from app.api.notifications import router as notifications_router
 from app.api.push import router as push_router
 from app.api.reports import router as reports_router
 from app.api.vouchers import router as vouchers_router
+from app.api.vault import router as vault_router
 
 # Increase max body size for large image uploads (10MB)
 class MaxBodySizeMiddleware(BaseHTTPMiddleware):
@@ -74,6 +75,7 @@ app.include_router(notifications_router)
 app.include_router(push_router)
 app.include_router(reports_router)
 app.include_router(vouchers_router)
+app.include_router(vault_router)
 
 @app.exception_handler(ActorProofRefused)
 def actor_proof_refused(_request: Request, _error: ActorProofRefused):

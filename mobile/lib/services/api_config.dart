@@ -42,6 +42,7 @@ class ApiConfig {
   static const String cashboxBalancesEndpoint = '$baseUrl/cashboxes/balances';
   static const String employeeCashboxesEndpoint =
       '$baseUrl/cashboxes/employees';
+  static const String vaultEndpoint = '$baseUrl/cashboxes/vault';
   static const String cashboxStatementEndpoint = '$baseUrl/cashboxes/statement';
   static const String balanceSheetEndpoint =
       '$baseUrl/api/reports/balance-sheet';

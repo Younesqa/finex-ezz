@@ -567,7 +567,9 @@ class TransferService {
     // Kept in stores of their own, by ExchangeService and VoucherService.
     TransferOperationType.exchange ||
     TransferOperationType.expense ||
-    TransferOperationType.customerVoucher => throw StateError('Not a transfer'),
+    TransferOperationType.customerVoucher ||
+    TransferOperationType.vaultRequest ||
+    TransferOperationType.vaultCapital => throw StateError('Not a transfer'),
   };
 
   // ---- Reads ----------------------------------------------------------------
