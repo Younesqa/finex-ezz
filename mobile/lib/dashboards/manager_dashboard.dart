@@ -535,7 +535,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                   ),
                 if (canSeeMenuEntry(MenuEntry.exchangeApprovals))
                   _drawerTile(
-                    'طلبات موافقة الصرافة',
+                    'موافقات بيع وشراء العملات',
                     Icons.rule,
                     () => _drawerOpen(
                       const ExchangeRecordsScreen(pendingOnly: true),
@@ -543,14 +543,14 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                   ),
                 if (canSeeMenuEntry(MenuEntry.transferRequests))
                   _drawerTile(
-                    'طلبات الحوالات',
+                    'موافقات إصدار الحوالات',
                     Icons.send_outlined,
                     _openTransferRequests,
                     count: _largeTransfers ?? 0,
                   ),
                 if (canSeeMenuEntry(MenuEntry.payoutAuthorizations))
                   _drawerTile(
-                    'موافقات صرف الحوالات',
+                    'موافقات الصرف في فرع آخر',
                     Icons.verified_user_outlined,
                     _openPayoutApprovals,
                     count: _payoutRequests?.length ?? 0,

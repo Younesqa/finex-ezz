@@ -190,7 +190,7 @@ class _ExchangeRecordsScreenState extends State<ExchangeRecordsScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: Text(
-            widget.pendingOnly ? 'طلبات موافقة الصرافة' : 'سجل عمليات الصرافة',
+            widget.pendingOnly ? 'موافقات بيع وشراء العملات' : 'سجل عمليات الصرافة',
           ),
           backgroundColor: context.colors.bar,
           foregroundColor: Colors.white,

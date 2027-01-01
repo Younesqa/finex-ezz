@@ -228,7 +228,7 @@ class _ApprovalsScreenState extends State<ApprovalsScreen> {
   @override
   Widget build(BuildContext context) {
     final appBar = AppBar(
-      title: const Text('موافقات صرف الحوالات'),
+      title: const Text('موافقات الصرف في فرع آخر'),
       centerTitle: true,
       backgroundColor: context.colors.bar,
       foregroundColor: Colors.white,

@@ -278,7 +278,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.descendant(
-        of: find.widgetWithText(ListTile, 'طلبات الحوالات'),
+        of: find.widgetWithText(ListTile, 'موافقات إصدار الحوالات'),
         matching: find.text('2'),
       ),
       findsOneWidget,

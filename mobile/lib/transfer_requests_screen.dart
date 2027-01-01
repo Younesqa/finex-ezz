@@ -201,7 +201,7 @@ class _TransferRequestsScreenState extends State<TransferRequestsScreen> {
     child: Scaffold(
       backgroundColor: context.colors.background,
       appBar: AppBar(
-        title: const Text('طلبات الحوالات'),
+        title: const Text('موافقات إصدار الحوالات'),
         centerTitle: true,
         backgroundColor: context.colors.bar,
         foregroundColor: Colors.white,

@@ -452,7 +452,7 @@ void main() {
         _json(7, status: 'approved'),
       ];
       Finder count(String number) => find.descendant(
-        of: find.widgetWithText(ListTile, 'موافقات صرف الحوالات'),
+        of: find.widgetWithText(ListTile, 'موافقات الصرف في فرع آخر'),
         matching: find.text(number),
       );
       await show(tester, ManagerDashboard(payoutAuthorizationService: service));
@@ -460,7 +460,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(count('2'), findsOneWidget);
 
-      await tester.tap(find.text('موافقات صرف الحوالات'));
+      await tester.tap(find.text('موافقات الصرف في فرع آخر'));
       await tester.pumpAndSettle();
       expect(find.byType(ApprovalsScreen), findsOneWidget);
       await tester.tap(find.text('موافقة').first);
