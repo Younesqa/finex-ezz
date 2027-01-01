@@ -107,6 +107,26 @@ class TransferCurrency(BaseModel):
     currency_code: str
     # False when no accounting valuation rate exists, so a transfer would be refused.
     available: bool
+    # The fee that the manager of the branch set: an amount in this currency, or percent
+    # of the amount of the transfer. Null: the employee enters it.
+    fee_type: Literal["fixed", "percent"] | None
+    fee_value: Decimal | None
+
+
+class TransferFeeRule(BaseModel):
+    currency_id: int = Field(gt=0, le=2**31 - 1)
+    fee_type: Literal["fixed", "percent", "manual"]
+    fee_value: Decimal | None = Field(default=None, ge=0, max_digits=17, decimal_places=2)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _check_value(self):
+        if (self.fee_value is None) != (self.fee_type == "manual"):
+            raise ValueError("أدخل قيمة العمولة.")
+        if self.fee_type == "percent" and self.fee_value > 100:
+            raise ValueError("النسبة لا تزيد على 100%.")
+        return self
 
 
 class TransferCreateResponse(BaseModel):

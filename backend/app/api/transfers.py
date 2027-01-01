@@ -21,6 +21,7 @@ from app.schemas.transfer import (
     TransferCreateResponse,
     TransferCurrency,
     TransferDecision,
+    TransferFeeRule,
     TransferOperationResponse,
     TransferView,
 )
@@ -115,6 +116,9 @@ _RULE_REFUSALS = {
     "transfer_approval_rejected": (409, "رفض مدير الفرع هذه الحوالة، ولا يمكن تحصيلها."),
     "approval_not_configured": (
         409, "حد الموافقة على الحوالات غير مضبوط في إعدادات النظام."),
+    "fee_differs": (
+        409, "العمولة لا تطابق ما حدده مدير الفرع، أو تغيّرت للتو. راجعها وحاول مجدداً."),
+    "invalid_fee_rule": (409, "العملة أو قيمة العمولة غير صالحة."),
     "already_decided": (409, "تمت معالجة هذا الطلب مسبقاً."),
     "reason_required": (409, "السبب مطلوب (من 5 إلى 500 حرف)."),
     "request_not_found": (404, "طلب الحوالة غير موجود في فرعك."),
@@ -230,6 +234,19 @@ def list_transfer_currencies(
     current_user: User = Depends(require_permission("issue_transfers")),
 ):
     return service.list_transfer_currencies(db, current_user.user_id)
+
+
+@router.put("/fees", response_model=list[TransferCurrency])
+def set_transfer_fee(
+    payload: TransferFeeRule,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_manager),
+):
+    """The fee of the own branch for one currency; GET /transfers/currencies shows it."""
+    try:
+        return service.set_transfer_fee(db, actor=current_user, **payload.model_dump())
+    except SQLAlchemyError as exc:
+        handle_database_error(exc)
 
 
 @router.get("/approvals", response_model=list[TransferApprovalView])

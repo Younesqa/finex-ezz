@@ -57,13 +57,13 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
   String? _currencyLoadError;
 
   int get _amountCents => parseCents(amount.text) ?? 0;
-  int get _feeCents => parseCents(fee.text) ?? 0;
-  String get _currencyCode {
-    for (final currency in _currencies) {
-      if (currency.id == _currencyId) return currency.code;
-    }
-    return '';
-  }
+  TransferCurrency? get _currency =>
+      _currencies.where((currency) => currency.id == _currencyId).firstOrNull;
+
+  /// What the manager of the branch set, otherwise what the employee entered.
+  int get _feeCents =>
+      _currency?.feeFor(_amountCents) ?? parseCents(fee.text) ?? 0;
+  String get _currencyCode => _currency?.code ?? '';
 
   @override
   void initState() {
@@ -418,6 +418,8 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
       _showIssued(outcome);
     } on TransferException catch (error) {
       _message(error.message);
+      // The manager may have just changed the fee.
+      if (error is TransferRejected) await _loadCurrencies();
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -657,7 +659,8 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
                 (cents) => cents <= 0 ? 'أدخل مبلغاً صحيحاً أكبر من صفر' : null,
               ),
 
-              _moneyField('العمولة', fee, (_) => null),
+              if (_currency?.feeType == null)
+                _moneyField('العمولة', fee, (_) => null),
 
               Container(
                 padding: const EdgeInsets.all(16),
@@ -682,7 +685,10 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
               const SizedBox(height: 10),
 
               Text(
-                'يدخل الموظف العمولة يدوياً؛ لا توجد تعرفة عمولات في النظام بعد.',
+                _currency?.feeType == null
+                    ? 'لم يحدد مدير الفرع عمولة لهذه العملة، فأدخلها يدوياً.'
+                    : 'العمولة كما حددها مدير الفرع — ${_currency!.feeLabel}',
+                key: const ValueKey('fee-rule'),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: context.colors.muted, fontSize: 12),
               ),

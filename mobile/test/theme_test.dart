@@ -50,6 +50,7 @@ import 'package:mobile/settings_screen.dart';
 import 'package:mobile/system_settings_screen.dart';
 import 'package:mobile/transfer_details_screen.dart';
 import 'package:mobile/transfer_qr_scanner_screen.dart';
+import 'package:mobile/transfer_fees_screen.dart';
 import 'package:mobile/transfer_requests_screen.dart';
 import 'package:mobile/transfers_archive_screen.dart';
 import 'package:mobile/transfers_menu.dart';
@@ -125,6 +126,7 @@ final _screens = <String, Widget Function()>{
       TransferDetailsScreen(transfer: transferView(status: 'completed')),
   'transfer scanner': () => const TransferQrScannerScreen(),
   'transfers archive': () => const TransfersArchiveScreen(),
+  'transfer fees': () => const TransferFeesScreen(),
   'transfer requests': () => const TransferRequestsScreen(),
   'employee transfers': () => const EmployeeTransfersScreen(),
   'exchange menu': () => const ExchangeMenu(),

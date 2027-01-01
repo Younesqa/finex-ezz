@@ -605,18 +605,51 @@ def decide_transfer(
     return get_transfer_view(db, transaction_id, actor_id)
 
 
+_FEE_RULE = """
+    SELECT f.fee_type, f.fee_value
+    FROM public.transfer_fee_rules f
+    JOIN public.users u ON u.branch_id = f.branch_id
+    WHERE u.user_id = :user_id AND f.currency_id = c.currency_id
+    ORDER BY f.rule_id DESC LIMIT 1
+"""
+# A database without the migration c8f5a2e6d149: every fee is entered.
+_NO_FEE_RULE = "SELECT NULL::text AS fee_type, NULL::numeric AS fee_value"
+
+
 def list_transfer_currencies(db: Session, user_id: int) -> list[dict]:
     """Available: the user's branch has a rate in force for the currency."""
     act_as(db, user_id)
+    has_rules = db.scalar(text("SELECT to_regclass('public.transfer_fee_rules') IS NOT NULL"))
     rows = db.execute(
-        text("""
-            SELECT currency_id, currency_code, enabled AS available
+        text(f"""
+            SELECT c.currency_id, c.currency_code, c.enabled AS available,
+                   nullif(r.fee_type, 'manual') AS fee_type, r.fee_value
             FROM public.finex_api_branch_currencies(:user_id)
-            WHERE is_active
+                WITH ORDINALITY c (currency_id, currency_code, is_active, enabled, place)
+            LEFT JOIN LATERAL ({_FEE_RULE if has_rules else _NO_FEE_RULE}) r ON true
+            WHERE c.is_active ORDER BY c.place
         """),
         {"user_id": user_id},
     ).mappings()
     return [dict(row) for row in rows]
+
+
+def set_transfer_fee(
+    db: Session, *, actor: User, currency_id: int, fee_type: str, fee_value: Decimal | None
+) -> list[dict]:
+    """For the transfers that the actor's branch issues from now on."""
+    actor_id = actor.user_id
+    try:
+        act_as(db, actor_id)
+        db.execute(
+            text("SELECT public.finex_api_set_transfer_fee(:currency, :type, :value)"),
+            {"currency": currency_id, "type": fee_type, "value": fee_value},
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return list_transfer_currencies(db, actor_id)
 
 
 def collect_transfer(

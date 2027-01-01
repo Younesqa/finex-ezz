@@ -6,6 +6,7 @@ import 'package:mobile/dashboards/employee_dashboard.dart';
 import 'package:mobile/dashboards/manager_dashboard.dart';
 import 'package:mobile/session_context.dart';
 import 'package:mobile/settings_screen.dart';
+import 'package:mobile/transfer_fees_screen.dart';
 import 'package:mobile/users_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -13,6 +14,7 @@ import 'form_test_support.dart';
 
 const _employees = 'إدارة الموظفين والمستخدمين';
 const _branches = 'إدارة الفروع';
+const _fees = 'عمولة الحوالات';
 const _devices = 'أجهزة عرض رمز الحضور';
 
 void main() {
@@ -55,6 +57,7 @@ void main() {
   for (final (entry, screen) in [
     (_employees, UsersScreen),
     (_branches, BranchesScreen),
+    (_fees, TransferFeesScreen),
     (_devices, AttendanceDisplayDevicesScreen),
   ]) {
     testWidgets('a manager opens $entry', (tester) async {
@@ -85,7 +88,7 @@ void main() {
     expect(find.byType(SettingsScreen), findsOneWidget);
     expect(find.textContaining('موظف — الفرع: الخليل'), findsOneWidget);
     expect(find.text('السمة'), findsOneWidget);
-    for (final entry in [_employees, _branches, _devices]) {
+    for (final entry in [_employees, _branches, _fees, _devices]) {
       expect(find.text(entry), findsNothing, reason: entry);
     }
   });

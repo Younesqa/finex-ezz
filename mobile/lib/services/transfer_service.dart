@@ -15,11 +15,29 @@ export 'api_errors.dart' show describeApiError;
 export 'pending_operation_store.dart'
     show PendingOperation, PendingOperationStore, TransferOperationType;
 
+/// How a branch manager set the fee of the branch's transfers.
+enum TransferFeeType {
+  fixed,
+  percent;
+
+  /// The fee of [amountCents], rounded as the backend rounds. [value] is in
+  /// hundredths: of the currency, or of a percent.
+  int feeFor(int amountCents, int value) => switch (this) {
+    fixed => value,
+    percent =>
+      ((BigInt.from(amountCents) * BigInt.from(value) + BigInt.from(5000)) ~/
+              BigInt.from(10000))
+          .toInt(),
+  };
+}
+
 class TransferCurrency {
   const TransferCurrency({
     required this.id,
     required this.code,
     required this.available,
+    this.feeType,
+    this.feeValue,
   });
 
   final int id;
@@ -28,11 +46,29 @@ class TransferCurrency {
   /// False while the system has no accounting valuation rate for it.
   final bool available;
 
+  /// Set by the manager of the branch. Null: the employee enters the fee.
+  final TransferFeeType? feeType;
+  final String? feeValue;
+
+  /// The fee of a transfer of [amountCents], or null when it is entered.
+  int? feeFor(int amountCents) =>
+      feeType?.feeFor(amountCents, parseCents(feeValue!)!);
+
+  String get feeLabel => switch (feeType) {
+    TransferFeeType.fixed => 'ثابتة: $feeValue $code لكل حوالة',
+    TransferFeeType.percent => 'مئوية: $feeValue% من مبلغ الحوالة',
+    null => 'يدوية: يُدخلها الموظف',
+  };
+
   factory TransferCurrency.fromJson(Map<String, dynamic> json) =>
       TransferCurrency(
         id: json['currency_id'] as int,
         code: json['currency_code'] as String,
         available: json['available'] as bool,
+        feeType: json['fee_type'] == null
+            ? null
+            : TransferFeeType.values.byName(json['fee_type'] as String),
+        feeValue: json['fee_type'] == null ? null : _money(json['fee_value']),
       );
 }
 
@@ -539,6 +575,25 @@ class TransferService {
   Future<List<TransferCurrency>> currencies() async => _list(
     await _read(
       () => _api.get(Uri.parse('${ApiConfig.transfersEndpoint}/currencies')),
+    ),
+    TransferCurrency.fromJson,
+  );
+
+  /// Without a [type] the employees enter the fee. Answers like [currencies].
+  Future<List<TransferCurrency>> setFee(
+    int currencyId,
+    TransferFeeType? type,
+    String? value,
+  ) async => _list(
+    await _read(
+      () => _api.put(
+        Uri.parse('${ApiConfig.transfersEndpoint}/fees'),
+        body: {
+          'currency_id': currencyId,
+          'fee_type': type?.name ?? 'manual',
+          'fee_value': ?value,
+        },
+      ),
     ),
     TransferCurrency.fromJson,
   );

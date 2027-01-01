@@ -4,6 +4,7 @@ import 'app_theme.dart';
 import 'attendance_display_devices_screen.dart';
 import 'branches_screen.dart';
 import 'session_context.dart';
+import 'transfer_fees_screen.dart';
 import 'users_screen.dart';
 
 /// The account in use, the theme of this device, and what this user may set up
@@ -29,6 +30,14 @@ class SettingsScreen extends StatelessWidget {
           'إدارة الفروع',
           'إضافة فرع وتعديل بياناته وحالته',
           () => const BranchesScreen(),
+        ),
+      // PUT /transfers/fees: require_manager.
+      if (manager)
+        (
+          Icons.percent,
+          'عمولة الحوالات',
+          'تحديد عمولة ثابتة أو مئوية لحوالات الفرع',
+          () => const TransferFeesScreen(),
         ),
       if (manager)
         (
