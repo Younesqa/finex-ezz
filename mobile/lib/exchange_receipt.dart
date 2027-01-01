@@ -4,13 +4,9 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+import 'receipt_parts.dart';
 import 'services/exchange_service.dart';
-
-// Fill these values from the manager's company settings API later.
-class FinExReceiptSettings {
-  static String companyName = 'FinEx';
-  static String? logoAssetPath;
-}
+import 'services/system_settings_service.dart';
 
 /// Asks for the paper size and prints a completed exchange.
 Future<void> printExchangeReceipt(
@@ -18,33 +14,12 @@ Future<void> printExchangeReceipt(
   ExchangeRecord record,
 ) async {
   final messenger = ScaffoldMessenger.of(context);
-  final paper = await showDialog<PdfPageFormat>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: const Text('حجم ورقة الطباعة'),
-      content: const Text('اختر حجم الورقة المناسب لطابعتك.'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext),
-          child: const Text('إلغاء'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext, PdfPageFormat.a4),
-          child: const Text('A4'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(
-            dialogContext,
-            PdfPageFormat(80 * PdfPageFormat.mm, 200 * PdfPageFormat.mm),
-          ),
-          child: const Text('إيصال 80mm'),
-        ),
-      ],
-    ),
-  );
+  final settings = await SystemSettingsService().forReceipt();
+  if (!context.mounted) return;
+  final paper = await chooseReceiptPaper(context, settings);
   if (paper == null) return;
   try {
-    final pdf = await _build(record, paper);
+    final pdf = await _build(record, paper, settings);
     await Printing.layoutPdf(onLayout: (_) async => pdf, format: paper);
   } catch (_) {
     messenger.showSnackBar(
@@ -53,7 +28,11 @@ Future<void> printExchangeReceipt(
   }
 }
 
-Future<Uint8List> _build(ExchangeRecord record, PdfPageFormat paper) async {
+Future<Uint8List> _build(
+  ExchangeRecord record,
+  PdfPageFormat paper,
+  ReceiptSettings settings,
+) async {
   final document = pw.Document();
   pw.Font? arabicRegular;
   pw.Font? arabicBold;
@@ -67,13 +46,6 @@ Future<Uint8List> _build(ExchangeRecord record, PdfPageFormat paper) async {
   final regular = arabicRegular ?? pw.Font.helvetica();
   final bold = arabicBold ?? pw.Font.helveticaBold();
   final direction = arabic ? pw.TextDirection.rtl : pw.TextDirection.ltr;
-  pw.MemoryImage? logo;
-  if (FinExReceiptSettings.logoAssetPath != null) {
-    try {
-      final data = await rootBundle.load(FinExReceiptSettings.logoAssetPath!);
-      logo = pw.MemoryImage(data.buffer.asUint8List());
-    } catch (_) {}
-  }
 
   pw.Widget text(String value, {double size = 10, bool strong = false}) =>
       pw.Text(
@@ -106,13 +78,11 @@ Future<Uint8List> _build(ExchangeRecord record, PdfPageFormat paper) async {
         crossAxisAlignment: pw.CrossAxisAlignment.stretch,
         mainAxisSize: pw.MainAxisSize.min,
         children: [
-          if (logo != null) pw.Center(child: pw.Image(logo, height: 58)),
-          pw.Center(
-            child: text(
-              arabic ? FinExReceiptSettings.companyName : 'FinEx',
-              size: 18,
-              strong: true,
-            ),
+          ...receiptHeader(
+            settings,
+            regular: regular,
+            bold: bold,
+            arabic: arabic,
           ),
           pw.SizedBox(height: 8),
           pw.Center(
@@ -143,6 +113,7 @@ Future<Uint8List> _build(ExchangeRecord record, PdfPageFormat paper) async {
           name('الزبون', 'Customer', record.customerName),
           name('الفرع', 'Branch', record.branchName),
           name('الموظف', 'Employee', record.employeeName),
+          ...receiptFooter(settings, regular, arabic: arabic),
         ],
       ),
     ),

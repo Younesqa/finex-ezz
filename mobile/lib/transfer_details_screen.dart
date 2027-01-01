@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -11,6 +10,8 @@ import 'services/payout_authorization_service.dart';
 import 'services/transfer_service.dart';
 import 'session_context.dart';
 import 'transfer_receipt.dart';
+import 'receipt_parts.dart';
+import 'services/system_settings_service.dart' show SystemSettingsService;
 
 /// Shows a transfer as confirmed by the backend and offers the next step:
 /// collecting it from the sender or paying it out.
@@ -272,30 +273,9 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
   }
 
   Future<void> _print() async {
-    final paper = await showDialog<PdfPageFormat>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('اختيار ورقة الطباعة'),
-        content: const Text('اختر A4 أو إيصال 80mm حسب الطابعة المتصلة.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('إلغاء'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, PdfPageFormat.a4),
-            child: const Text('A4'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(
-              dialogContext,
-              PdfPageFormat(80 * PdfPageFormat.mm, 240 * PdfPageFormat.mm),
-            ),
-            child: const Text('80mm'),
-          ),
-        ],
-      ),
-    );
+    final settings = await SystemSettingsService().forReceipt();
+    if (!mounted) return;
+    final paper = await chooseReceiptPaper(context, settings);
     if (paper == null || !mounted) return;
     try {
       await Printing.layoutPdf(
@@ -303,6 +283,7 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
           _transfer,
           _qrExpired ? null : widget.qrToken,
           format,
+          settings,
         ),
         format: paper,
         name: 'FinEx_${_transfer.reference}',

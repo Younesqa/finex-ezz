@@ -12,10 +12,13 @@ import 'package:mobile/services/customer_service.dart';
 import 'package:mobile/services/transfer_service.dart';
 import 'package:mobile/services/user_service.dart';
 import 'package:mobile/session_context.dart';
+import 'package:mobile/services/system_settings_service.dart'
+    show SystemSettingsService;
 import 'package:mobile/system_settings_screen.dart';
 import 'package:mobile/users_screen.dart';
 
 import 'form_test_support.dart';
+import 'system_settings_test.dart' show settingsJson;
 import 'transfer_test_support.dart';
 
 final _phone = find.descendant(
@@ -486,8 +489,14 @@ void main() {
   });
 
   testWidgets('the company phone in the settings is optional', (tester) async {
-    await RecordingApi.signIn((_) => jsonReply([]));
-    await showScreen(tester, const SystemSettingsScreen());
+    final api = await RecordingApi.signIn((_) => jsonReply(settingsJson()));
+    await showScreen(
+      tester,
+      SystemSettingsScreen(
+        service: SystemSettingsService(apiClient: api.client),
+      ),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('معلومات الشركة'));
     await tester.pumpAndSettle();
     await tester.enterText(_phone, '059123456');

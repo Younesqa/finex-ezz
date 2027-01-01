@@ -39,6 +39,7 @@ from app.schemas.phone import (
     MOBILE_PATTERN,
     LandlinePhone,
 )
+from app.schemas.system_settings import SystemSettingsUpdate
 from app.schemas.user import UserCreate, UserUpdate
 
 
@@ -178,6 +179,16 @@ def test_a_beneficiary_phone_stays_optional():
     assert BeneficiaryCreate(**SCHEMAS[BeneficiaryCreate], phone=None).phone is None
 
 
+def test_the_company_phone_follows_the_rule_of_a_branch():
+    for phone in (VALID, *LANDLINES, None):
+        assert SystemSettingsUpdate(company_phone=phone).company_phone == phone
+    for phone in (*INVALID, *INVALID_LANDLINES):
+        # Blanks around it are removed first, as in every text of the settings.
+        if str(phone).strip() not in (VALID, *LANDLINES):
+            with pytest.raises(ValidationError):
+                SystemSettingsUpdate(company_phone=phone)
+
+
 def test_no_input_schema_bypasses_the_shared_rule():
     """Fails when a new phone field is added without the shared type."""
     for module in pkgutil.iter_modules(app.schemas.__path__):
@@ -201,12 +212,13 @@ def test_no_input_schema_bypasses_the_shared_rule():
         for name, field in model.model_fields.items():
             if any(word in name for word in ("phone", "mobile", "whatsapp")):
                 assert is_validated(field), f"{model.__name__}.{name}"
-                assert (LANDLINE_PATTERN in repr(field)) == (model in LANDLINE_SCHEMAS)
+                assert (LANDLINE_PATTERN in repr(field)) == (
+                    model in LANDLINE_SCHEMAS | {SystemSettingsUpdate})
                 checked.add(model)
             else:
                 assert not is_validated(field), f"{model.__name__}.{name}"
     # The tests above exercise the behaviour of exactly these schemas.
-    assert checked == set(SCHEMAS)
+    assert checked == {*SCHEMAS, SystemSettingsUpdate}
 
 
 @pytest.fixture

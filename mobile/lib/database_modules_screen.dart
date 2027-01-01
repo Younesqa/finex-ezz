@@ -21,7 +21,7 @@ class DatabaseModulesScreen extends StatelessWidget {
     _Module('الموافقات', 'approvals', 'الرقابة والأمان', ['transaction_id','requested_by','reviewed_by','approval_status','request_reason','review_notes'], 'موافقات المدير'),
     _Module('سجل التدقيق', 'audit_logs', 'الرقابة والأمان', ['user_id','transaction_id','action','entity_type','entity_id','old_values','new_values','details'], 'للعرض المصرح فقط', true),
     _Module('الحضور والدوام', 'attendance', 'الإدارة', ['user_id','branch_id','check_in','check_out','attendance_status','check_in_latitude','check_in_longitude','notes'], 'دوام الموظفين'),
-    _Module('إعدادات النظام', 'system_settings', 'الإدارة', [], 'معلومات الشركة والفواتير والطباعة والحوالات والأمان'),
+    _Module('إعدادات النظام', 'system_settings', 'الإدارة', [], 'معلومات الشركة والسندات والطباعة وحدود الحوالات والصرافة'),
   ];
 
   @override

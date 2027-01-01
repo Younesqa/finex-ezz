@@ -150,7 +150,11 @@ def api(env):
         app.dependency_overrides[get_current_user] = lambda: user
         return client.get(path, params=params)
 
-    post.get = get
+    def patch(path, body, user):
+        app.dependency_overrides[get_current_user] = lambda: user
+        return client.patch(path, json=body)
+
+    post.get, post.patch = get, patch
     yield post
     client.close()
     app.dependency_overrides.pop(get_db, None)

@@ -3,14 +3,17 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+import 'receipt_parts.dart';
+import 'services/system_settings_service.dart' show ReceiptSettings;
 import 'services/transfer_service.dart';
 
 /// Builds the printable receipt of a transfer that the backend confirmed.
 Future<Uint8List> createTransferPdf(
   TransferView transfer,
   String? qrToken,
-  PdfPageFormat format,
-) async {
+  PdfPageFormat format, [
+  ReceiptSettings settings = const ReceiptSettings(),
+]) async {
   final doc = pw.Document();
   final arabic = await PdfGoogleFonts.notoNaskhArabicRegular();
   final arabicBold = await PdfGoogleFonts.notoNaskhArabicBold();
@@ -49,12 +52,7 @@ Future<Uint8List> createTransferPdf(
         crossAxisAlignment: pw.CrossAxisAlignment.stretch,
         mainAxisSize: pw.MainAxisSize.min,
         children: [
-          pw.Center(
-            child: pw.Text(
-              'FinEx',
-              style: pw.TextStyle(font: arabicBold, fontSize: 19),
-            ),
-          ),
+          ...receiptHeader(settings, regular: arabic, bold: arabicBold),
           pw.Center(
             child: pw.Text(
               'سند حوالة داخلية',
@@ -110,6 +108,7 @@ Future<Uint8List> createTransferPdf(
             '${transfer.total} ${transfer.currencyCode}',
             strong: true,
           ),
+          ...receiptFooter(settings, arabic),
         ],
       ),
     ),
