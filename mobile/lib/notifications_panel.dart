@@ -17,6 +17,7 @@ class NotificationsPanel extends StatelessWidget {
   static IconData _icon(String type) => switch (type) {
     'payout_request' || 'payout_decision' => Icons.verified_user_outlined,
     'transfer_request' || 'transfer_decision' => Icons.send_outlined,
+    'closing_request' || 'closing_decision' => Icons.lock_outline,
     'vault_request' ||
     'vault_decision' => Icons.account_balance_wallet_outlined,
     'employee_transfer_request' ||

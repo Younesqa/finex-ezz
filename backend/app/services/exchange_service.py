@@ -12,6 +12,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.core.db_actor import act_as
+from app.core.db_errors import CASHBOX_CLOSED
 from app.core.db_retry import run_with_deadlock_retry
 from app.models.user import User
 from app.repositories import exchange_rate_repository
@@ -52,6 +53,7 @@ _REFUSALS = {
     "customer_not_found": "الزبون غير موجود في فرعك أو معطّل.",
     "already_decided": "تمت معالجة هذا الطلب مسبقاً.",
     "employee_unavailable": "الموظف صاحب الطلب معطّل أو انتقل إلى فرع آخر.",
+    CASHBOX_CLOSED: CASHBOX_CLOSED,
 }
 _CHANGED = "تغيّرت البيانات أثناء العملية. حدّث البيانات وحاول مجدداً."
 # The base currency of a pair is the one with the lower priority.

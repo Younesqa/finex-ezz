@@ -14,6 +14,7 @@ import 'package:mobile/audit_logs_screen.dart';
 import 'package:mobile/branches_screen.dart';
 import 'package:mobile/cashbox_balances_screen.dart';
 import 'package:mobile/cashbox_closing_screen.dart';
+import 'package:mobile/cashbox_closings_screen.dart';
 import 'package:mobile/cashbox_statement_screen.dart';
 import 'package:mobile/cashboxes_screen.dart';
 import 'package:mobile/change_password_screen.dart';
@@ -142,6 +143,7 @@ final _screens = <String, Widget Function()>{
   'cashbox balances': () => const CashboxBalancesScreen(),
   'cashbox statement': () => const CashboxStatementScreen(),
   'cashbox closing': () => const CashboxClosingScreen(),
+  'cashbox closings': () => const CashboxClosingsScreen(),
   'vault': () => const VaultCashboxesScreen(),
   'vault balances': () => const VaultBalancesScreen(),
   'vault movement': () =>

@@ -71,6 +71,7 @@ const voucherKinds = {
   'opening_balance': 'رصيد افتتاحي',
   'opening_void': 'إلغاء رصيد افتتاحي',
   'vault': 'حركة خزنة',
+  'closing_difference': 'فرق إغلاق صندوق',
 };
 
 /// A posted entry that moved cash. Amounts stay decimal strings.

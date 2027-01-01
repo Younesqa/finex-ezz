@@ -377,3 +377,15 @@ def test_managers_set_the_margin_and_its_history_is_kept(desk):
     for margin in ("5.01", "-1"):
         with pytest.raises(ValueError):
             ExchangeRateUpdate(margin_percent=margin)
+
+
+def test_a_closed_cashbox_exchanges_nothing(desk):
+    shift = desk.api.get("/cashboxes/shift", desk.employee).json()
+    closed = desk.api("/cashboxes/closings", {"counts": [
+        {"currency_id": c["currency_id"], "expected": c["expected"], "counted": c["expected"]}
+        for c in shift["currencies"]]}, desk.employee, None)
+    assert closed.status_code == 201, closed.text
+    desk.refused(desk.trade(), 409, "الصندوق مغلق")
+    assert desk.exchanges() == 0
+    desk.api(f"/cashboxes/closings/{closed.json()['closing_id']}/reopen", {}, desk.employee, None)
+    assert desk.trade().status_code == 201

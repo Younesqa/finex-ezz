@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 from uuid import UUID
 
+from app.core.db_errors import CASHBOX_CLOSED
 from app.core.permissions import (
     require_any_permission,
     require_manager,
@@ -122,6 +123,7 @@ _RULE_REFUSALS = {
     "already_decided": (409, "تمت معالجة هذا الطلب مسبقاً."),
     "reason_required": (409, "السبب مطلوب (من 5 إلى 500 حرف)."),
     "request_not_found": (404, "طلب الحوالة غير موجود في فرعك."),
+    CASHBOX_CLOSED: (409, CASHBOX_CLOSED),
 }
 
 

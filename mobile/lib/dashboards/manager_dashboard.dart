@@ -23,6 +23,7 @@ import '../navigation_access.dart';
 import '../cashbox_closing_screen.dart';
 import '../vault_cashboxes_screen.dart';
 import '../vault_requests_screen.dart';
+import '../cashbox_closings_screen.dart';
 import '../cashbox_balances_screen.dart';
 import '../my_attendance_screen.dart';
 import '../finance_screen.dart';
@@ -34,6 +35,7 @@ import '../settings_screen.dart';
 import '../reports_screen.dart';
 import '../services/transfer_service.dart' show TransferService, TransferView;
 import '../services/vault_service.dart' show VaultService;
+import '../services/cashbox_closing_service.dart' show CashboxClosingService;
 import '../transfer_store.dart';
 import '../currency_predictions_screen.dart';
 import '../services/cashbox_service.dart';
@@ -57,12 +59,14 @@ class ManagerDashboard extends StatefulWidget {
     this.employeeTransferService,
     this.transferService,
     this.vaultService,
+    this.closingService,
   });
 
   final PayoutAuthorizationService? payoutAuthorizationService;
   final NotificationService? notificationService;
   final TransferService? transferService;
   final VaultService? vaultService;
+  final CashboxClosingService? closingService;
   final EmployeeTransferService? employeeTransferService;
 
   @override
@@ -99,6 +103,12 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   int? _vaultRequests;
   int _vaultRequestsLoad = 0;
   late final VaultService _vault = widget.vaultService ?? VaultService();
+
+  /// Closings with differences that wait for a decision; null as above.
+  int? _closings;
+  int _closingsLoad = 0;
+  late final CashboxClosingService _closing =
+      widget.closingService ?? CashboxClosingService();
 
   /// Large transfers of employees that wait for a decision; null as above.
   int? _largeTransfers;
@@ -156,6 +166,10 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         service: _vault,
         allStates: item.type == 'vault_decision',
       ),
+      'cashbox_closing' when item.type == 'closing_request' =>
+        CashboxClosingsScreen(service: _closing),
+      // The own cashbox, to open it or to count again.
+      'cashbox_closing' => CashboxClosingScreen(service: _closing),
       // The employee has no screen for it.
       'employee_transfer' when manager => EmployeeTransfersScreen(
         service: _employeeTransfers,
@@ -231,6 +245,19 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     }
     if (!mounted || load != _vaultRequestsLoad) return;
     setState(() => _vaultRequests = count);
+  }
+
+  Future<void> _refreshClosings() async {
+    if (!FinExSession.isManager) return;
+    final load = ++_closingsLoad;
+    int? count;
+    try {
+      count = (await _closing.closings(status: 'pending')).length;
+    } catch (_) {
+      // As above.
+    }
+    if (!mounted || load != _closingsLoad) return;
+    setState(() => _closings = count);
   }
 
   Future<void> _openTransferRequests() async {
@@ -424,7 +451,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   }
 
   void _openCashboxClosing() {
-    _drawerOpen(const CashboxClosingScreen());
+    _drawerOpen(CashboxClosingScreen(service: _closing));
   }
 
   Widget _drawerTile(
@@ -583,6 +610,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                     'إغلاق النظام / إغلاق الصندوق',
                     Icons.lock_outline,
                     _openCashboxClosing,
+                    count: _closings ?? 0,
                     danger: true,
                   ),
                 _drawerTile(
@@ -658,6 +686,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         _refreshTransferRequests();
         _refreshLargeTransfers();
         _refreshVaultRequests();
+        _refreshClosings();
       },
       onEndDrawerChanged: (open) => _notifications.panelOpen = open,
 
