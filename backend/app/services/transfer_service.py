@@ -586,7 +586,8 @@ def list_transfer_approvals(
 def decide_transfer(
     db: Session, *, actor: User, transaction_id: int, approve: bool, reason: str | None
 ) -> dict:
-    """Migration b4e8d1c7f935 checks who may decide, and that it happens once."""
+    """Migration b4e8d1c7f935 checks who may decide, and that it happens once. Since
+    e5b3c8d7f261 an approval also collects the transfer for the employee."""
     actor_id = actor.user_id    # a retry starts with an empty session
 
     def operation() -> None:

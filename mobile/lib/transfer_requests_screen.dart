@@ -8,7 +8,7 @@ import 'session_context.dart';
 import 'transfer_details_screen.dart';
 
 /// Large transfers of employees, which a manager of the branch has to approve
-/// before they can be collected. Managers decide them here; employees follow
+/// before their money enters the employee's cashbox. Managers decide them here; employees follow
 /// their own ones.
 class TransferRequestsScreen extends StatefulWidget {
   const TransferRequestsScreen({
@@ -85,9 +85,11 @@ class _TransferRequestsScreenState extends State<TransferRequestsScreen> {
       context,
       title: approve ? 'الموافقة على الحوالة' : 'رفض الحوالة',
       message: approve
-          ? 'يستطيع الموظف ${item.requestedBy} تحصيل حوالة بقيمة $money '
-                'من ${transfer.senderName ?? 'المرسل'}.'
-          : 'تُغلق حوالة بقيمة $money نهائياً ولا يمكن تحصيلها.',
+          ? 'يُضاف ${transfer.total} ${transfer.currencyCode} إلى صندوق الموظف '
+                '${item.requestedBy} فوراً: المبلغ ${transfer.amount} والعمولة '
+                '${transfer.fee}. يستلمه الموظف نقداً من '
+                '${transfer.senderName ?? 'المرسل'}.'
+          : 'تُغلق حوالة بقيمة $money نهائياً، ولا يدخل مبلغها أي صندوق.',
       confirmLabel: approve ? 'تأكيد الموافقة' : 'تأكيد الرفض',
       required: !approve,
     );

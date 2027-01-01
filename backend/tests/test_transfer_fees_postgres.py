@@ -141,11 +141,8 @@ def test_a_large_transfer_with_a_fee_rule_still_waits(desk):
     assert transfer["approval_status"] == "pending"
     decided = desk.api(f"/transfers/{transfer['transaction_id']}/decision",
                        {"decision": "approve"}, desk.manager, None)
-    assert decided.status_code == 200
-    collected = desk.api(f"/transfers/{transfer['transaction_id']}/collect",
-                         {"cashbox_id": desk.boxes(desk.employee.user_id)["USD"]},
-                         desk.employee, uuid4())
-    assert collected.status_code == 200, collected.text
+    assert decided.status_code == 200, decided.text
+    # The approval collects it, with this fee.
     assert desk.balances(desk.employee.user_id)["USD"] == Decimal("5050.00")
 
 

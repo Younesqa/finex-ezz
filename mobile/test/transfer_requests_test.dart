@@ -152,6 +152,12 @@ void main() {
     expect(find.text('طلب حوالة بقيمة 20000.00 ILS'), findsOneWidget);
     expect(find.text('ما يعادل: 5400.00 USD'), findsOneWidget);
     expect(find.textContaining('علي الموظف'), findsOneWidget);
+    await tester.tap(find.text('موافقة'));
+    await tester.pumpAndSettle();
+    // The manager sees what enters the cashbox: the amount and the fee.
+    expect(find.textContaining('إلى صندوق الموظف علي الموظف'), findsOneWidget);
+    await tester.tap(find.text('رجوع').last);
+    await tester.pumpAndSettle();
     await decide(tester, 'موافقة', '');
     expect(jsonDecode(backend.decisions.single.body), {'decision': 'approve'});
     expect(backend.decisions.single.url.path, '/transfers/1/decision');

@@ -123,6 +123,12 @@ _RULE_REFUSALS = {
         409, "قيمة الحوالة أعلى من الحد الأعلى المحدد في إعدادات النظام."),
     "invalid_fee_rule": (409, "العملة أو قيمة العمولة غير صالحة."),
     "already_decided": (409, "تمت معالجة هذا الطلب مسبقاً."),
+    "transfer_already_collected": (
+        409, "حُصّلت هذه الحوالة من قبل، ومبلغها مسجل في الصندوق."),
+    "employee_unavailable": (
+        409, "لا يمكن الموافقة: الموظف صاحب الطلب معطّل أو انتقل إلى فرع آخر."),
+    "employee_without_cashbox": (
+        409, "لا يمكن الموافقة: ليس للموظف صندوق نشط بعملة الحوالة."),
     "reason_required": (409, "السبب مطلوب (من 5 إلى 500 حرف)."),
     "request_not_found": (404, "طلب الحوالة غير موجود في فرعك."),
     CASHBOX_CLOSED: (409, CASHBOX_CLOSED),
@@ -274,7 +280,8 @@ def decide_transfer(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_manager),
 ):
-    """No money moves: an approved transfer is then collected as any other."""
+    """An approval also collects the transfer: the amount and the fee go into the cashbox
+    of the employee who issued it."""
     try:
         return service.decide_transfer(
             db,

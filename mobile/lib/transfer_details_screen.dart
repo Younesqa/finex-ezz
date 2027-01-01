@@ -162,7 +162,8 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
         children: [
           const Text(
             'أُرسل طلب الموافقة إلى مدير الفرع بسبب قيمة الحوالة. '
-            'لا تستلم المبلغ من المرسل قبل الموافقة.',
+            'لا تستلم المبلغ من المرسل قبل الموافقة. عند الموافقة يُضاف المبلغ '
+            'مع العمولة إلى صندوقك تلقائياً، فاستلمه من المرسل حينها.',
             textAlign: TextAlign.right,
           ),
           TextButton.icon(

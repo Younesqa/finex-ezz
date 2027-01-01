@@ -114,9 +114,15 @@ def test_the_value_in_dollars_decides_whether_a_manager_is_asked(
     assert Decimal(request["amount_usd"]) == Decimal(usd)
 
 
-def test_an_approved_transfer_is_collected_and_paid(desk):
+def balances(desk, user):
+    return {code: Decimal(balance) for code, balance in desk.rows(
+        """SELECT c.currency_code, b.balance FROM cashboxes b
+           JOIN currencies c USING (currency_id) WHERE b.user_id = :u""", u=user.user_id)}
+
+
+def test_an_approval_puts_the_money_into_the_cashbox_of_the_employee(desk):
     transfer = desk.issue("6000.00")
-    box = desk.boxes(desk.employee.user_id)["USD"]
+    others = balances(desk, desk.manager), balances(desk, desk.colleague)
     for user in (desk.employee, desk.colleague, desk.manager):
         refused(desk.collect(transfer, user), 409, "بانتظار موافقة")
     assert desk.state(transfer) == ("pending", "pending", 0)
@@ -124,22 +130,78 @@ def test_an_approved_transfer_is_collected_and_paid(desk):
     answer = desk.decide(transfer)
     assert answer.status_code == 200, answer.text
     body = answer.json()
-    assert (body["approval_status"], body["transaction_status"]) == ("approved", "pending")
+    assert (body["approval_status"], body["transaction_status"]) == ("approved", "approved")
     assert body["reviewed_by_name"] == desk.manager.full_name
-    # The approval itself moves nothing.
-    assert desk.state(transfer) == ("pending", "pending", 0)
-    assert desk.scalar("SELECT balance FROM cashboxes WHERE cashbox_id = :b", b=box) == 0
+    # The amount and the fee of 2.50, and only in this cashbox.
+    assert desk.state(transfer) == ("approved", "pending", 1)
+    assert balances(desk, desk.employee) == {
+        "USD": Decimal("6002.50"), "ILS": 0, "JOD": 0, "EUR": 0}
+    assert others == (balances(desk, desk.manager), balances(desk, desk.colleague))
+    assert desk.rows("""SELECT a.account_code, l.debit, l.credit, j.created_by, j.entry_status
+                        FROM journal_entries j JOIN journal_entry_lines l USING (entry_id)
+                        JOIN accounts a USING (account_id)
+                        WHERE j.transaction_id = :t ORDER BY 1""",
+                     t=transfer["transaction_id"]) == [
+        ("1100", Decimal("6002.5"), 0, desk.employee.user_id, "posted"),
+        ("2100", 0, 6000, desk.employee.user_id, "posted"),
+        ("4200", 0, Decimal("2.5"), desk.employee.user_id, "posted")]
     last = desk.told(transfer)[-1]
     assert last[:2] == (desk.employee.user_id, "transfer_decision") and last[4] is False
     assert "وافق" in last[3] and "6,000.00 USD" in last[3]
 
-    assert desk.collect(transfer).status_code == 200
-    assert desk.scalar("SELECT balance FROM cashboxes WHERE cashbox_id = :b", b=box
-                       ) == Decimal("6002.50")
+    assert "إلى صندوقك" in last[3]
+
+    # Collecting it again, or approving it again, adds nothing.
+    refused(desk.collect(transfer), 409, "حُصّلت هذه الحوالة من قبل")
+    refused(desk.decide(transfer), 409, "مسبقاً")
+    assert balances(desk, desk.employee)["USD"] == Decimal("6002.50")
     paid = desk.api(f"/transfers/{transfer['transaction_id']}/payout",
                     {"cashbox_id": desk.receiver.cashbox_id}, desk.other, uuid4())
     assert paid.status_code == 200, paid.text
     assert desk.state(transfer) == ("completed", "paid", 2)
+
+
+def test_the_currency_decides_the_cashbox(desk):
+    transfer = desk.issue("20000.00", "ILS")
+    assert desk.decide(transfer).status_code == 200
+    assert balances(desk, desk.employee) == {
+        "ILS": Decimal("20002.50"), "USD": 0, "JOD": 0, "EUR": 0}
+
+
+@pytest.mark.parametrize("change, back, words", [
+    ("UPDATE users SET is_active = false WHERE user_id = :u",
+     "UPDATE users SET is_active = true WHERE user_id = :u", "معطّل"),
+    ("UPDATE cashboxes SET is_active = false WHERE user_id = :u",
+     "UPDATE cashboxes SET is_active = true WHERE user_id = :u", "صندوق نشط")])
+def test_without_a_cashbox_for_the_money_the_request_keeps_waiting(desk, change, back, words):
+    transfer = desk.issue()
+    desk.execute(change, u=desk.employee.user_id)
+    refused(desk.decide(transfer), 409, words)
+    assert desk.state(transfer) == ("pending", "pending", 0)
+    assert len(desk.told(transfer)) == 1
+    assert len(desk.listed(desk.manager, status="pending")) == 1
+    desk.execute(back, u=desk.employee.user_id)
+    assert desk.decide(transfer).status_code == 200
+    assert balances(desk, desk.employee)["USD"] == Decimal("5002.50")
+
+
+def test_a_closed_cashbox_takes_no_money(desk):
+    transfer = desk.issue()
+    closed = desk.api("/cashboxes/closings", {"counts": [
+        {"currency_id": c, "expected": "0.00", "counted": "0.00"}
+        for c in desk.currencies.values()]}, desk.employee, None)
+    assert closed.status_code in (200, 201), closed.text
+    refused(desk.decide(transfer), 409, "الصندوق مغلق")
+    assert desk.state(transfer) == ("pending", "pending", 0)
+
+
+def test_an_approval_from_before_is_still_collected_by_the_employee(desk):
+    transfer = desk.issue()
+    desk.execute("""UPDATE approvals SET approval_status = 'approved', reviewed_at = now(),
+                        reviewed_by = :m WHERE transaction_id = :t""",
+                 m=desk.manager.user_id, t=transfer["transaction_id"])
+    assert desk.collect(transfer).status_code == 200
+    assert balances(desk, desk.employee)["USD"] == Decimal("5002.50")
 
 
 def test_a_rejected_transfer_is_closed_for_good(desk):
@@ -150,6 +212,7 @@ def test_a_rejected_transfer_is_closed_for_good(desk):
     assert answer.status_code == 200, answer.text
     assert answer.json()["review_notes"] == "مصدر الأموال غير واضح"
     assert desk.state(transfer) == ("rejected", "cancelled", 0)
+    assert set(balances(desk, desk.employee).values()) == {0}
     refused(desk.collect(transfer), 409, "رفض مدير الفرع")
     refused(desk.decide(transfer), 409, "مسبقاً")
     message = desk.told(transfer)[-1][3]
