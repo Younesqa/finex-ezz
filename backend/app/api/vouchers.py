@@ -12,6 +12,7 @@ from app.db.session import get_db
 from app.models.user import User
 from app.schemas.voucher import (
     CustomerAccount,
+    CustomerTransferCreate,
     CustomerVoucherCreate,
     ExpenseCreate,
     ExpenseOptions,
@@ -88,6 +89,41 @@ def post_customer_voucher(
     if repeated:
         response.status_code = status.HTTP_200_OK
     return voucher
+
+
+@router.post("/customer-transfers", response_model=Voucher,
+             status_code=status.HTTP_201_CREATED)
+def post_customer_transfer(
+    payload: CustomerTransferCreate,
+    response: Response,
+    idempotency_key: UUID = Header(alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_manager),
+):
+    """From the account of a customer of the own branch to that of another one."""
+    try:
+        voucher, repeated = service.post_customer_transfer(
+            db, actor_id=current_user.user_id, data=payload,
+            idempotency_key=idempotency_key,
+        )
+    except IdempotencyConflict as error:
+        raise idempotency_conflict(error) from error
+    if repeated:
+        response.status_code = status.HTTP_200_OK
+    return voucher
+
+
+@router.post("/customer-transfers/{entry_id}/void", response_model=Voucher)
+def void_customer_transfer(
+    payload: ExpenseVoid,
+    entry_id: int = Path(gt=0, le=2**63 - 1),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_manager),
+):
+    """The amount returns to who gave it. Only within the own branch."""
+    return service.void_customer_transfer(
+        db, actor_id=current_user.user_id, entry_id=entry_id, reason=payload.reason
+    )
 
 
 @router.get("/customer-accounts/{customer_id}", response_model=CustomerAccount)

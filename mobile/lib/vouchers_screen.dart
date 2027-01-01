@@ -82,18 +82,25 @@ class _VouchersScreenState extends State<VouchersScreen> {
     final reason = await askPayoutReason(
       context,
       title: 'إلغاء السند #${voucher.id}',
-      message:
-          '${voucher.category ?? voucher.label}: '
-          '${voucher.movements.map((movement) => movement.text).join('، ')}\n'
-          'يعود المبلغ إلى صندوق ${voucher.performedBy}، ويبقى السند ظاهراً '
-          'بعلامة «ملغى». لا يمكن التراجع عن الإلغاء.',
+      message: voucher.isCustomerTransfer
+          ? '${voucher.label}: ${voucher.description}\n'
+                'يعود المبلغ إلى حساب الزبون المحوِّل، ويبقى السند ظاهراً '
+                'بعلامة «ملغى». لا يمكن التراجع عن الإلغاء.'
+          : '${voucher.category ?? voucher.label}: '
+                '${voucher.movements.map((movement) => movement.text).join('، ')}\n'
+                'يعود المبلغ إلى صندوق ${voucher.performedBy}، ويبقى السند ظاهراً '
+                'بعلامة «ملغى». لا يمكن التراجع عن الإلغاء.',
       confirmLabel: 'إلغاء السند',
     );
     if (reason == null || !mounted) return;
     setState(() => _voiding = true);
-    var message = 'أُلغي السند #${voucher.id} وعاد المبلغ إلى الصندوق.';
+    var message =
+        'أُلغي السند #${voucher.id} وعاد المبلغ إلى '
+        '${voucher.isCustomerTransfer ? 'حساب الزبون المحوِّل' : 'الصندوق'}.';
     try {
-      await _service.voidExpense(voucher.id, reason);
+      await (voucher.isCustomerTransfer
+          ? _service.voidCustomerTransfer(voucher.id, reason)
+          : _service.voidExpense(voucher.id, reason));
     } on TransferException catch (error) {
       message = error.message;
     }

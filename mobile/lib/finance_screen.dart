@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
 import 'customer_account_screen.dart';
+import 'customer_transfer_screen.dart';
 import 'customer_voucher_screen.dart';
 import 'expense_screen.dart';
 import 'financial_statement_screen.dart';
@@ -15,11 +16,6 @@ class FinanceScreen extends StatelessWidget {
   const FinanceScreen({super.key, this.service});
 
   final VoucherService? service;
-
-  /// Not built yet: shown, so that nobody looks for them, but not opened.
-  static const _planned = [
-    ('سند قيد يدوي', Icons.account_tree_outlined),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -73,6 +69,13 @@ class FinanceScreen extends StatelessWidget {
               Icons.call_made,
               CustomerVoucherScreen(isReceipt: false, service: service),
             ),
+            // The server lets only managers post it.
+            if (FinExSession.isManager)
+              entry(
+                'سند قيد بين زبونين',
+                Icons.swap_horiz,
+                CustomerTransferScreen(service: service),
+              ),
             entry(
               'كشف حساب زبون',
               Icons.manage_search,
@@ -91,27 +94,6 @@ class FinanceScreen extends StatelessWidget {
                 'الأرباح والخسائر اليومية',
                 Icons.bar_chart,
                 const FinancialStatementScreen.income(today: true),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 18, 4, 6),
-              child: Text(
-                'قيد الإنشاء',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: colors.muted,
-                ),
-              ),
-            ),
-            for (final (title, icon) in _planned)
-              Card(
-                child: ListTile(
-                  leading: Icon(icon, color: colors.muted),
-                  title: Text(title, style: TextStyle(color: colors.muted)),
-                  trailing: Text(
-                    'قريباً',
-                    style: TextStyle(color: colors.muted),
-                  ),
-                ),
               ),
           ],
         ),

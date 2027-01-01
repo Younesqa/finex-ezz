@@ -4,7 +4,7 @@ of cash vouchers.
 The rules are in finex_api_pay_expense() and finex_api_list_vouchers() of migration
 b8e3f1a6c924, in finex_api_void_expense() of c7a5d2e8f413, and in
 finex_api_post_customer_voucher() and finex_api_customer_account() of e2c8b5f7a936, and for
-opening balances in f7d3a9c1e584. All take the actor only with the proof.
+opening balances in f7d3a9c1e584, and between customers in d2a7f4c8e159. All take the actor only with the proof.
 """
 
 from datetime import datetime
@@ -17,7 +17,12 @@ from sqlalchemy.orm import Session
 
 from app.core.db_actor import act_as
 from app.core.db_errors import business_error
-from app.schemas.voucher import CustomerVoucherCreate, ExpenseCreate, OpeningBalanceCreate
+from app.schemas.voucher import (
+    CustomerTransferCreate,
+    CustomerVoucherCreate,
+    ExpenseCreate,
+    OpeningBalanceCreate,
+)
 from app.services import cashbox_service
 from app.services.transfer_service import IdempotencyConflict
 
@@ -33,6 +38,14 @@ _POST_CUSTOMER_VOUCHER = text("""
     SELECT o_entry_id, o_already_processed FROM public.finex_api_post_customer_voucher(
         :actor_id, :customer_id, :purpose, :currency_id, :amount, CAST(:key AS uuid),
         :description)
+""")
+_POST_CUSTOMER_TRANSFER = text("""
+    SELECT o_entry_id, o_already_processed FROM public.finex_api_post_customer_transfer(
+        :actor_id, :from_customer_id, :to_customer_id, :currency_id, :amount,
+        CAST(:key AS uuid), :description)
+""")
+_VOID_CUSTOMER_TRANSFER = text("""
+    SELECT public.finex_api_void_customer_transfer(:actor_id, :entry_id, :reason)
 """)
 _ACCOUNT = text("""
     SELECT * FROM public.finex_api_customer_account(
@@ -88,6 +101,13 @@ def post_customer_voucher(
     return _post(db, _POST_CUSTOMER_VOUCHER, actor_id, data, idempotency_key)
 
 
+def post_customer_transfer(
+    db: Session, *, actor_id: int, data: CustomerTransferCreate, idempotency_key: UUID
+) -> tuple[dict, bool]:
+    """The voucher, and whether an earlier request had already posted it."""
+    return _post(db, _POST_CUSTOMER_TRANSFER, actor_id, data, idempotency_key)
+
+
 def customer_account(db: Session, *, actor_id: int, **filters) -> dict:
     try:
         act_as(db, actor_id)
@@ -97,7 +117,8 @@ def customer_account(db: Session, *, actor_id: int, **filters) -> dict:
 
 
 def _post(
-    db: Session, statement, actor_id: int, data: ExpenseCreate | CustomerVoucherCreate,
+    db: Session, statement, actor_id: int,
+    data: ExpenseCreate | CustomerVoucherCreate | CustomerTransferCreate,
     idempotency_key: UUID,
 ) -> tuple[dict, bool]:
     try:
@@ -118,9 +139,18 @@ def _post(
 
 def void_expense(db: Session, *, actor_id: int, entry_id: int, reason: str) -> dict:
     """Repeating it with the same reason changes nothing and gives the same answer."""
+    return _void(db, _VOID, actor_id, entry_id, reason)
+
+
+def void_customer_transfer(db: Session, *, actor_id: int, entry_id: int, reason: str) -> dict:
+    """Repeating it with the same reason changes nothing and gives the same answer."""
+    return _void(db, _VOID_CUSTOMER_TRANSFER, actor_id, entry_id, reason)
+
+
+def _void(db: Session, statement, actor_id: int, entry_id: int, reason: str) -> dict:
     try:
         act_as(db, actor_id)
-        db.execute(_VOID, {"actor_id": actor_id, "entry_id": entry_id, "reason": reason})
+        db.execute(statement, {"actor_id": actor_id, "entry_id": entry_id, "reason": reason})
         voucher = _vouchers(db, actor_id, entry_id=entry_id)[0]
         db.commit()
     except DBAPIError as error:

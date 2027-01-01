@@ -72,9 +72,12 @@ const voucherKinds = {
   'opening_void': 'إلغاء رصيد افتتاحي',
   'vault': 'حركة خزنة',
   'closing_difference': 'فرق إغلاق صندوق',
+  'customer_transfer': 'سند قيد بين زبونين',
+  'customer_transfer_void': 'إلغاء سند قيد',
 };
 
-/// A posted entry that moved cash. Amounts stay decimal strings.
+/// A posted entry; one without [movements] moved no cash. Amounts stay
+/// decimal strings.
 class Voucher {
   Voucher.fromJson(Map<String, dynamic> json)
     : id = json['entry_id'] as int,
@@ -102,14 +105,17 @@ class Voucher {
   final List<({bool isDeposit, String text})> movements;
   final String? category, description, transferReference;
 
-  /// Why this expense was voided; null if it was not.
+  /// Why this voucher was voided; null if it was not.
   final String? voidReason;
 
-  /// The expense that this voucher voids.
+  /// The voucher that this one voids.
   final int? voidsId;
 
   bool get canBeVoided =>
-      (kind == 'expense' || kind == 'tax') && voidReason == null;
+      (kind == 'expense' || kind == 'tax' || isCustomerTransfer) &&
+      voidReason == null;
+
+  bool get isCustomerTransfer => kind == 'customer_transfer';
 
   String get label => voucherKinds[kind] ?? kind;
 }
@@ -127,6 +133,9 @@ const customerEntries = {
   ...customerPurposes,
   'opening_balance': 'رصيد افتتاحي',
   'opening_void': 'إلغاء رصيد افتتاحي',
+  'transfer_out': 'سند قيد: تحويل إلى زبون',
+  'transfer_in': 'سند قيد: تحويل من زبون',
+  'transfer_void': 'إلغاء سند قيد',
 };
 
 /// What a cashbox held, or a customer had or owed, before the system.
@@ -152,18 +161,20 @@ class OpeningBalance {
   final DateTime createdAt;
 
   String get title => isCashbox ? 'صندوق $name' : 'الزبون $name';
-  String get amountText => isCashbox
-      ? '${balance.amount} ${balance.currency}'
-      : balance.label;
+  String get amountText =>
+      isCashbox ? '${balance.amount} ${balance.currency}' : balance.label;
 }
 
 /// The balance of a customer in one currency.
 class CustomerBalance {
   CustomerBalance.fromJson(Map<String, dynamic> json)
-    : currency = json['currency_code'] as String,
+    : currencyId = json['currency_id'] as int?,
+      currency = json['currency_code'] as String,
       isDebt = (json['balance'] as String).startsWith('-'),
       amount = trimDecimal((json['balance'] as String).replaceFirst('-', ''));
 
+  /// Only in the balances of an account.
+  final int? currencyId;
   final String currency, amount;
 
   /// The customer owes [amount]; otherwise the company does.
@@ -270,10 +281,18 @@ class VoucherService {
     (data) => Voucher.fromJson(_map(data)),
   );
 
+  /// As [voidExpense]: the amount returns to the customer who gave it.
+  Future<Voucher> voidCustomerTransfer(int id, String reason) => _answer(
+    () => _api.post(
+      Uri.parse('${ApiConfig.customerTransfersEndpoint}/$id/void'),
+      body: {'reason': reason},
+    ),
+    (data) => Voucher.fromJson(_map(data)),
+  );
+
   Future<List<OpeningBalance>> openingBalances({int skip = 0}) => _read(
-    Uri.parse(
-      ApiConfig.openingBalancesEndpoint,
-    ).replace(queryParameters: {'skip': '$skip', 'limit': '$pageSize'}),
+    Uri.parse(ApiConfig.openingBalancesEndpoint)
+        .replace(queryParameters: {'skip': '$skip', 'limit': '$pageSize'}),
     (data) => [
       for (final item in data as List) OpeningBalance.fromJson(_map(item)),
     ],
@@ -333,6 +352,12 @@ class VoucherService {
     Map<String, dynamic> payload, {
     required String summary,
   }) => _create(TransferOperationType.customerVoucher, payload, summary);
+
+  /// Only for managers: from the account of a customer to another one.
+  Future<Voucher> postCustomerTransfer(
+    Map<String, dynamic> payload, {
+    required String summary,
+  }) => _create(TransferOperationType.customerTransfer, payload, summary);
 
   Future<Voucher> _create(
     TransferOperationType type,
@@ -420,11 +445,12 @@ class VoucherService {
     final http.Response response;
     try {
       response = await _api.post(
-        Uri.parse(
-          operation.type == TransferOperationType.expense
-              ? ApiConfig.expensesEndpoint
-              : ApiConfig.customerVouchersEndpoint,
-        ),
+        Uri.parse(switch (operation.type) {
+          TransferOperationType.expense => ApiConfig.expensesEndpoint,
+          TransferOperationType.customerTransfer =>
+            ApiConfig.customerTransfersEndpoint,
+          _ => ApiConfig.customerVouchersEndpoint,
+        }),
         headers: {'Idempotency-Key': operation.key},
         body: operation.payload,
       );

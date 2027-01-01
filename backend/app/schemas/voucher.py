@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 VoucherKind = Literal[
     "expense", "tax", "capital", "exchange", "transfer_collect", "transfer_payout",
     "customer_voucher", "expense_void", "opening_balance", "opening_void", "vault",
-    "closing_difference",
+    "closing_difference", "customer_transfer", "customer_transfer_void",
 ]
 
 CustomerVoucherPurpose = Literal[
@@ -65,6 +65,23 @@ class CustomerVoucherCreate(BaseModel):
         return (value or "").strip() or None
 
 
+class CustomerTransferCreate(BaseModel):
+    """Moves an amount between the accounts of two customers. No cash moves."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    from_customer_id: int = Field(gt=0, le=2**31 - 1)
+    to_customer_id: int = Field(gt=0, le=2**31 - 1)
+    currency_id: int = Field(gt=0, le=2**31 - 1)
+    amount: Decimal = Field(gt=0, max_digits=16, decimal_places=2)
+    description: str | None = Field(default=None, max_length=500)
+
+    @field_validator("description")
+    @classmethod
+    def _no_empty_text(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
+
+
 class CustomerBalance(BaseModel):
     currency_id: int
     currency_code: str
@@ -74,7 +91,8 @@ class CustomerBalance(BaseModel):
 
 class CustomerAccountEntry(BaseModel):
     entry_id: int
-    purpose: CustomerVoucherPurpose | Literal["opening_balance", "opening_void"]
+    purpose: CustomerVoucherPurpose | Literal[
+        "opening_balance", "opening_void", "transfer_out", "transfer_in", "transfer_void"]
     currency_code: str
     is_deposit: bool
     amount: Decimal
@@ -146,7 +164,7 @@ class VoucherMovement(BaseModel):
 
 
 class Voucher(BaseModel):
-    """A posted entry that moved cash. [entry_id] is its number."""
+    """A posted entry. [entry_id] is its number. Without [movements] it moved no cash."""
 
     entry_id: int
     kind: VoucherKind

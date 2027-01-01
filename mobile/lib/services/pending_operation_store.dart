@@ -13,6 +13,7 @@ enum TransferOperationType {
   exchange('create_exchange'),
   expense('pay_expense'),
   customerVoucher('post_customer_voucher'),
+  customerTransfer('post_customer_transfer'),
   vaultRequest('request_vault_movement'),
   vaultCapital('deposit_vault_capital');
 

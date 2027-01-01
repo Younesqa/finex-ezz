@@ -568,6 +568,7 @@ class TransferService {
     TransferOperationType.exchange ||
     TransferOperationType.expense ||
     TransferOperationType.customerVoucher ||
+    TransferOperationType.customerTransfer ||
     TransferOperationType.vaultRequest ||
     TransferOperationType.vaultCapital => throw StateError('Not a transfer'),
   };

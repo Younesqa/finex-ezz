@@ -159,7 +159,9 @@ class _CustomerAccountScreenState extends State<CustomerAccountScreen> {
             ),
             Text(
               // An opening balance moves no cash.
-              entry.purpose.startsWith('opening_')
+              // Nor does an entry between two customers.
+              entry.purpose.startsWith('opening_') ||
+                      entry.purpose.startsWith('transfer_')
                   ? '${entry.isDeposit ? 'له' : 'عليه'}: ${entry.amount}'
                   : '${entry.isDeposit ? 'قبض' : 'صرف'}: ${entry.amount}',
               style: TextStyle(
@@ -218,7 +220,7 @@ class _CustomerAccountScreenState extends State<CustomerAccountScreen> {
                 ),
               ),
               Text(
-                'سندات القبض والصرف والأرصدة الافتتاحية فقط. الحوالات والصرافة لا تغيّر رصيد '
+                'سندات القبض والصرف والقيد والأرصدة الافتتاحية فقط. الحوالات والصرافة لا تغيّر رصيد '
                 'الزبون، وتظهر في «كشف تعاملات الزبون» من قائمة الزبائن.',
                 style: TextStyle(fontSize: 12, color: context.colors.muted),
               ),

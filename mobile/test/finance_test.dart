@@ -354,9 +354,8 @@ void main() {
     await menu();
     expect(find.textContaining('Backend'), findsNothing);
     expect(find.text('الأرباح والخسائر اليومية'), findsOneWidget);
-    await tester.tap(find.text('سند قيد يدوي'));
-    await tester.pumpAndSettle();
-    expect(find.byType(FinanceScreen), findsOneWidget);
+    expect(find.text('قيد الإنشاء'), findsNothing);
+    expect(find.text('سند قيد بين زبونين'), findsOneWidget);
     expect(find.text('الأرصدة الافتتاحية'), findsOneWidget);
     await tester.tap(find.text('قائمة السندات'));
     await tester.pumpAndSettle();
