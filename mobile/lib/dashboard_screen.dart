@@ -16,8 +16,7 @@ import 'session_context.dart';
 import 'notifications_panel.dart';
 import 'database_modules_screen.dart';
 import 'reports_screen.dart';
-import 'services/transfer_service.dart' show TransferView;
-import 'transfer_store.dart';
+import 'today_transfers_card.dart';
 import 'currency_predictions_screen.dart';
 import 'ai_anomalies_screen.dart';
 import 'my_attendance_screen.dart';
@@ -482,38 +481,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ],
             ),
             const SizedBox(height: 20),
-            ValueListenableBuilder<List<TransferView>>(
-              valueListenable: issuedTransfers,
-              builder: (context, records, _) {
-                final now = DateTime.now();
-                final count = records.where((record) =>
-                  record.createdAt.year == now.year &&
-                  record.createdAt.month == now.month &&
-                  record.createdAt.day == now.day).length;
-                return Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 17),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1955B5),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                    Text('$count', style: const TextStyle(color: Colors.white,
-                      fontSize: 30, fontWeight: FontWeight.bold)),
-                    const Expanded(child: Text('إجمالي الحوالات اليوم',
-                      textAlign: TextAlign.right,
-                      style: TextStyle(color: Colors.white,
-                        fontSize: 17, fontWeight: FontWeight.bold))),
-                    const SizedBox(width: 10),
-                    const Icon(Icons.swap_horiz, color: Colors.white),
-                  ]),
-                );
-              },
-            ),
-            const SizedBox(height: 8),
-            const Text('الحوالات التي أصدرتها في هذه الجلسة.',
-              textAlign: TextAlign.right,
-              style: TextStyle(fontSize: 11, color: Colors.black54)),
+            const TodayTransfersCard(),
           ],
         ),
       ),

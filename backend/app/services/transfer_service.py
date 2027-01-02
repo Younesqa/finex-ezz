@@ -546,6 +546,18 @@ def list_branch_transfers(
     return [dict(row) for row in rows]
 
 
+def count_issued_today(db: Session, user_id: int) -> int:
+    """Days begin at midnight in Hebron. A rejected or cancelled transfer does not count."""
+    act_as(db, user_id)
+    return db.scalar(text("""
+        SELECT count(*) FROM public.transactions
+        WHERE user_id = :user_id AND transaction_type = 'outgoing_transfer'
+          AND transaction_status NOT IN ('rejected', 'cancelled')
+          AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Hebron')
+                            AT TIME ZONE 'Asia/Hebron'
+    """), {"user_id": user_id})
+
+
 def list_transfer_approvals(
     db: Session,
     *,

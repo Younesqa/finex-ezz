@@ -36,7 +36,7 @@ import '../reports_screen.dart';
 import '../services/transfer_service.dart' show TransferService, TransferView;
 import '../services/vault_service.dart' show VaultService;
 import '../services/cashbox_closing_service.dart' show CashboxClosingService;
-import '../transfer_store.dart';
+import '../today_transfers_card.dart';
 import '../currency_predictions_screen.dart';
 import '../services/cashbox_service.dart';
 import '../services/notification_service.dart';
@@ -891,63 +891,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
 
             ..._quickActionRows(),
             const SizedBox(height: 20),
-            ValueListenableBuilder<List<TransferView>>(
-              valueListenable: issuedTransfers,
-              builder: (context, records, _) {
-                final now = DateTime.now();
-                final count = records
-                    .where(
-                      (record) =>
-                          record.createdAt.year == now.year &&
-                          record.createdAt.month == now.month &&
-                          record.createdAt.day == now.day,
-                    )
-                    .length;
-                return Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 17,
-                  ),
-                  decoration: BoxDecoration(
-                    color: context.colors.blueFill,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        '$count',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 30,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const Expanded(
-                        child: Text(
-                          'إجمالي الحوالات اليوم',
-                          textAlign: TextAlign.right,
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      const Icon(Icons.swap_horiz, color: Colors.white),
-                    ],
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'الحوالات التي أصدرتها في هذه الجلسة.',
-              textAlign: TextAlign.right,
-              style: TextStyle(fontSize: 11, color: context.colors.muted),
-            ),
+            TodayTransfersCard(service: _transfers),
           ],
         ),
       ),

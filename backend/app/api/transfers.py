@@ -6,6 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from uuid import UUID
 
 from app.core.db_errors import CASHBOX_CLOSED
+from app.core.dependencies import get_current_user
 from app.core.permissions import (
     require_any_permission,
     require_manager,
@@ -19,6 +20,7 @@ from app.schemas.transfer import (
     TransferCreate,
     TransferCollectCreate,
     TransferPayoutCreate,
+    TransfersToday,
     TransferCreateResponse,
     TransferCurrency,
     TransferDecision,
@@ -236,6 +238,15 @@ def list_transfers(
         created_to=created_to,
         limit=limit,
     )
+
+
+@router.get("/today", response_model=TransfersToday)
+def count_transfers_of_today(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """What the signed-in user issued since midnight in Hebron, whatever the session."""
+    return {"issued": service.count_issued_today(db, current_user.user_id)}
 
 
 @router.get("/currencies", response_model=list[TransferCurrency])

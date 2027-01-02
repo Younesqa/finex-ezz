@@ -102,6 +102,10 @@ class TransferDecision(BaseModel):
         return self
 
 
+class TransfersToday(BaseModel):
+    issued: int
+
+
 class TransferCurrency(BaseModel):
     currency_id: int
     currency_code: str

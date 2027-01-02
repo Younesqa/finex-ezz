@@ -328,3 +328,28 @@ def test_the_migration_down_and_up(desk, engine, app_engine):  # noqa: F811
     finally:
         with admin.connect() as conn:
             conn.execute(text(f"DROP DATABASE {name} WITH (FORCE)"))
+
+
+def test_the_count_of_today_is_of_the_day_and_the_user(desk):
+    def today(user):
+        response = desk.api.get("/transfers/today", user)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def move(transfer, moment):
+        desk.execute(f"UPDATE transactions SET created_at = {moment} WHERE transaction_id = :t",
+                     t=transfer["transaction_id"])
+
+    midnight = """(date_trunc('day', now() AT TIME ZONE 'Asia/Hebron')
+                   AT TIME ZONE 'Asia/Hebron')"""
+    assert today(desk.employee) == {"issued": 0}
+    first, second, large = desk.issue("10.00"), desk.issue("20.00"), desk.issue("5000.00")
+    desk.issue("30.00", user=desk.colleague)
+    assert (today(desk.employee), today(desk.colleague), today(desk.manager)) == (
+        {"issued": 3}, {"issued": 1}, {"issued": 0})
+    assert desk.decide(large, "reject", "مبلغ خطأ").status_code == 200
+    assert today(desk.employee) == {"issued": 2}
+    move(first, midnight)
+    assert today(desk.employee) == {"issued": 2}
+    move(second, f"{midnight} - interval '1 second'")
+    assert today(desk.employee) == {"issued": 1}
