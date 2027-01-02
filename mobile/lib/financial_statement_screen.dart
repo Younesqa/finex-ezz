@@ -34,20 +34,12 @@ typedef _Row = (String label, String amount);
 /// of the reader's own branch.
 class FinancialStatementScreen extends StatefulWidget {
   const FinancialStatementScreen.balanceSheet({super.key, this.service})
-    : isBalanceSheet = true,
-      today = false;
+    : isBalanceSheet = true;
 
-  const FinancialStatementScreen.income({
-    super.key,
-    this.service,
-    this.today = false,
-  })
+  const FinancialStatementScreen.income({super.key, this.service})
     : isBalanceSheet = false;
 
   final bool isBalanceSheet;
-
-  /// Starts with today instead of this month.
-  final bool today;
   final FinancialReportService? service;
 
   @override
@@ -70,7 +62,7 @@ class _FinancialStatementScreenState extends State<FinancialStatementScreen> {
     super.initState();
     final now = DateTime.now();
     _to = DateTime(now.year, now.month, now.day);
-    _from = widget.today ? _to : DateTime(now.year, now.month);
+    _from = DateTime(now.year, now.month);
     _load();
   }
 

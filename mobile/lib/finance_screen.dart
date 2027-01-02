@@ -5,7 +5,6 @@ import 'customer_account_screen.dart';
 import 'customer_transfer_screen.dart';
 import 'customer_voucher_screen.dart';
 import 'expense_screen.dart';
-import 'financial_statement_screen.dart';
 import 'opening_balances_screen.dart';
 import 'services/voucher_service.dart';
 import 'session_context.dart';
@@ -85,13 +84,6 @@ class FinanceScreen extends StatelessWidget {
                 'الأرصدة الافتتاحية',
                 Icons.lock_open_outlined,
                 OpeningBalancesScreen(service: service),
-              ),
-            // The server refuses the statement without this permission.
-            if (FinExSession.hasPermission('view_financial_reports'))
-              entry(
-                'الأرباح والخسائر اليومية',
-                Icons.bar_chart,
-                const FinancialStatementScreen.income(today: true),
               ),
           ],
         ),

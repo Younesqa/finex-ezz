@@ -6,8 +6,6 @@ import 'package:http/http.dart' as http;
 import 'package:mobile/app_theme.dart';
 import 'package:mobile/expense_screen.dart';
 import 'package:mobile/finance_screen.dart';
-import 'package:mobile/financial_statement_screen.dart';
-import 'package:mobile/services/financial_report_service.dart';
 import 'package:mobile/services/pending_operation_store.dart';
 import 'package:mobile/services/voucher_service.dart';
 import 'package:mobile/session_context.dart';
@@ -353,7 +351,8 @@ void main() {
         showScreen(tester, FinanceScreen(key: UniqueKey(), service: service));
     await menu();
     expect(find.textContaining('Backend'), findsNothing);
-    expect(find.text('الأرباح والخسائر اليومية'), findsOneWidget);
+    // It is among the reports.
+    expect(find.textContaining('الأرباح والخسائر'), findsNothing);
     expect(find.text('قيد الإنشاء'), findsNothing);
     expect(find.text('سند قيد بين زبونين'), findsOneWidget);
     expect(find.text('الأرصدة الافتتاحية'), findsOneWidget);
@@ -368,24 +367,7 @@ void main() {
     );
     await tester.pumpWidget(const SizedBox());
     await menu();
-    expect(find.text('الأرباح والخسائر اليومية'), findsNothing);
     expect(find.text('الأرصدة الافتتاحية'), findsNothing);
     expect(find.text('دفع مصاريف من الصندوق'), findsOneWidget);
-  });
-
-  testWidgets('the daily statement starts with today', (tester) async {
-    final api = await RecordingApi.signIn((_) => jsonReply({}, 500));
-    await showScreen(
-      tester,
-      FinancialStatementScreen.income(
-        today: true,
-        service: FinancialReportService(apiClient: api.client),
-      ),
-    );
-    final now = DateTime.now();
-    expect(
-      DateTime.parse(api.requests.single.url.queryParameters['created_from']!),
-      DateTime(now.year, now.month, now.day).toUtc(),
-    );
   });
 }
