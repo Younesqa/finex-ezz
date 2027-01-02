@@ -395,11 +395,29 @@ def test_no_posted_entry_is_unbalanced_or_detached(money):
            WHERE entry_status = 'posted' GROUP BY entry_id
            HAVING count(line_id) < 2 OR sum(debit_usd) <> sum(credit_usd)"""
     ) == []
+    # An exchange gives one currency for another, and so does the entry that cancels it.
     assert money.rows(
-        """SELECT entry_id, currency_id FROM journal_entries
-           JOIN journal_entry_lines USING (entry_id)
-           WHERE entry_status = 'posted' AND entry_number NOT LIKE 'FINEX-TX-%'
-           GROUP BY 1, 2 HAVING sum(debit) <> sum(credit)"""
+        """SELECT j.entry_id, l.currency_id FROM journal_entries j
+           JOIN journal_entry_lines l USING (entry_id)
+           WHERE j.entry_status = 'posted' AND j.entry_number NOT LIKE 'FINEX-TX-%'
+             AND NOT EXISTS (
+                 SELECT 1 FROM journal_entries o WHERE o.entry_number LIKE 'FINEX-TX-%'
+                   AND j.description = replace(o.entry_number, 'FINEX-TX-',
+                                               'Cancels transaction '))
+           GROUP BY 1, 2 HAVING sum(l.debit) <> sum(l.credit)"""
+    ) == []
+    # What cancels an entry takes back exactly what that entry did. They are paired by their
+    # texts: the tests of cancellations delete the rows that connect them.
+    assert money.rows(
+        """SELECT v.entry_id, l.account_id, l.currency_id
+           FROM journal_entries v
+           LEFT JOIN journal_entries o
+               ON v.description = regexp_replace(
+                      o.entry_number, '^FINEX-(TX|TRANSFER-COLLECT)-', 'Cancels transaction ')
+           JOIN journal_entry_lines l ON l.entry_id IN (v.entry_id, o.entry_id)
+           WHERE v.description LIKE 'Cancels transaction %'
+           GROUP BY 1, 2, 3
+           HAVING sum(l.debit) <> sum(l.credit) OR sum(l.debit_usd) <> sum(l.credit_usd)"""
     ) == []
     assert money.rows(
         "SELECT * FROM v_cashbox_accounting_audit WHERE accounting_status <> 'LINKED'"
