@@ -55,6 +55,26 @@ def test_nobody_is_told_about_the_own_cashbox_the_vault_or_a_refusal(till):  # n
     assert till.scalar(count) == before
 
 
+def test_the_opening_balance_is_told_too(till):  # noqa: F811
+    """A manager puts money into a new cashbox this way first (migration d3f9b7e5a128)."""
+    def post(user):
+        return till.api("/api/opening-balances",
+                        {"cashbox_id": box_of(till, user), "amount": "100.00"},
+                        till.manager, None)
+
+    before, others = notices(till, till.employee), notices(till, till.manager)
+    assert post(till.employee).status_code == 201
+    new = [item for item in notices(till, till.employee) if item not in before]
+    assert [item["message"] for item in new] == [
+        "أُضيف مبلغ 100.00 USD إلى صندوقك. افتح صندوقك لعرض رصيده."]
+    assert new[0]["action_id"] == box_of(till, till.employee)
+    # It is recorded only once, and a refusal tells nobody.
+    assert post(till.employee).status_code == 409
+    assert post(till.manager).status_code == 201
+    assert len(notices(till, till.employee)) == len(before) + 1
+    assert notices(till, till.manager) == others
+
+
 def test_the_migration_down_and_up(till, engine, app_engine):  # noqa: F811
     assert deposit(till.api, till.manager, box_of(till, till.employee)).status_code == 200
     engine.dispose()
