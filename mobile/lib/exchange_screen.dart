@@ -131,14 +131,15 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
   }
 
   void adjust(TextEditingController controller, int decimals, BigInt step) {
-    final next = (parseDecimal(controller.text, decimals) ?? BigInt.zero) + step;
+    final next =
+        (parseDecimal(controller.text, decimals) ?? BigInt.zero) + step;
     if (next <= BigInt.zero) return;
     controller.text = formatDecimal(next, decimals);
   }
 
-  void _show(String message) => ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(message)),
-  );
+  void _show(String message) =>
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
 
   Future<void> submit({required bool printReceipt}) async {
     if (saving) return;
@@ -274,9 +275,8 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
   Future<void> _pickCustomer() async {
     final picked = await showDialog<CustomerModel>(
       context: context,
-      builder: (_) => CustomerPicker(
-        service: widget.customerService ?? CustomerService(),
-      ),
+      builder: (_) =>
+          CustomerPicker(service: widget.customerService ?? CustomerService()),
     );
     if (picked != null && mounted) setState(() => customer = picked);
   }
@@ -298,7 +298,9 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
         decoration: BoxDecoration(
           color: selected ? AppColors.gold : context.colors.surface,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: selected ? AppColors.gold : context.colors.border),
+          border: Border.all(
+            color: selected ? AppColors.gold : context.colors.border,
+          ),
         ),
         child: Text(
           label,
@@ -325,7 +327,9 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
         alignment: Alignment.center,
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
-          color: selected ? AppColors.gold.withValues(alpha: 0.18) : context.colors.surface,
+          color: selected
+              ? AppColors.gold.withValues(alpha: 0.18)
+              : context.colors.surface,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: selected ? AppColors.gold : context.colors.border,
@@ -409,12 +413,18 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
               children: [
                 IconButton(
                   tooltip: 'زيادة $label',
-                  icon: Icon(Icons.keyboard_arrow_up, color: context.colors.ink),
+                  icon: Icon(
+                    Icons.keyboard_arrow_up,
+                    color: context.colors.ink,
+                  ),
                   onPressed: () => nudge(step),
                 ),
                 IconButton(
                   tooltip: 'تنزيل $label',
-                  icon: Icon(Icons.keyboard_arrow_down, color: context.colors.ink),
+                  icon: Icon(
+                    Icons.keyboard_arrow_down,
+                    color: context.colors.ink,
+                  ),
                   onPressed: () => nudge(-step),
                 ),
               ],
@@ -516,108 +526,17 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
         padding: const EdgeInsets.all(20),
         children: [
           if (blocked) _unconfirmedCard(),
-          Row(
-            children: [
-              _choice('تعاملات سريعة', isQuick, () {
-                setState(() => isQuick = true);
-              }),
-              const SizedBox(width: 12),
-              _choice('تعاملات نقدية', !isQuick, () {
-                setState(() => isQuick = false);
-              }),
-            ],
-          ),
+          _modeButtons(),
           const SizedBox(height: 20),
-          Row(
-            children: [
-              for (final buy in [true, false]) ...[
-                if (!buy) const SizedBox(width: 12),
-                _choice(buy ? 'شراء' : 'بيع', isBuy == buy, () {
-                  setState(() {
-                    isBuy = buy;
-                    applyOfficialRate();
-                  });
-                }),
-              ],
-            ],
-          ),
+          _directionButtons(),
           const SizedBox(height: 25),
           _title('اختر زوج العملات'),
-          GridView.count(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            crossAxisCount: 2,
-            childAspectRatio: 2.7,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
-            children: [for (final pair in exchangeRatePairs) _pairButton(pair)],
-          ),
+          _pairGrid(),
           const SizedBox(height: 20),
           _title(isQuick ? 'الزبون (اختياري)' : 'الزبون المسجل'),
-          Card(
-            color: context.colors.surface,
-            child: ListTile(
-              leading: const Icon(Icons.person_search),
-              title: Text(customer?.fullNameAr ?? 'اضغط لاختيار زبون مسجل'),
-              subtitle: threshold == null
-                  ? null
-                  : Text(
-                      'من $threshold دولار فأكثر يلزم زبون مسجل، '
-                      'ويحتاج الموظف موافقة المدير.',
-                    ),
-              trailing: customer == null
-                  ? null
-                  : IconButton(
-                      tooltip: 'إزالة الزبون',
-                      icon: const Icon(Icons.close),
-                      onPressed: () => setState(() => customer = null),
-                    ),
-              onTap: _pickCustomer,
-            ),
-          ),
+          _customerCard(threshold),
           const SizedBox(height: 20),
-          _input(
-            'المبلغ',
-            amountController,
-            suffix: inputCurrency,
-            decimals: 2,
-            step: BigInt.from(100),
-            onChanged: () => setState(updateResult),
-          ),
-          const SizedBox(height: 15),
-          _input(
-            'سعر الصرف',
-            rateController,
-            suffix: quote,
-            decimals: 8,
-            step: BigInt.from(1000000),
-            onChanged: () => setState(updateResult),
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  _rateHint,
-                  textAlign: TextAlign.right,
-                  style: TextStyle(fontSize: 12, color: context.colors.neutral),
-                ),
-              ),
-              IconButton(
-                tooltip: 'تحديث الأسعار',
-                icon: const Icon(Icons.refresh, size: 20),
-                onPressed: _loadRates,
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          _input(
-            'الناتج النهائي',
-            resultController,
-            suffix: outputCurrency,
-            decimals: 2,
-            step: BigInt.from(100),
-            onChanged: updateRateFromResult,
-          ),
+          ..._amountFields(),
           const SizedBox(height: 15),
           TextField(
             controller: notesController,
@@ -629,61 +548,173 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
               border: OutlineInputBorder(),
             ),
           ),
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: context.colors.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: context.colors.border),
-            ),
-            child: Column(
-              children: [
-                Text(
-                  from == null || value == null
-                      ? 'أدخل المبلغ وسعر الصرف'
-                      : '${formatDecimal(from, 2)} $inputCurrency  '
-                            '${reverse ? '÷' : '×'}  ${rateController.text}  =',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: context.colors.ink, fontSize: 17),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  value == null
-                      ? '—'
-                      : '${formatDecimal(value, 2)} $outputCurrency',
-                  style: TextStyle(
-                    color: context.colors.ink,
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          _resultCard(from, value),
           const SizedBox(height: 25),
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: ready ? () => submit(printReceipt: false) : null,
-                  icon: const Icon(Icons.check_circle_outline),
-                  label: Text(saving ? 'جارٍ التنفيذ...' : 'تنفيذ'),
-                  style: buttonStyle,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: ready ? () => submit(printReceipt: true) : null,
-                  icon: const Icon(Icons.print_outlined),
-                  label: const Text('تنفيذ وطباعة'),
-                  style: buttonStyle,
-                ),
-              ),
-            ],
-          ),
+          _submitButtons(ready, buttonStyle),
         ],
       ),
     );
   }
+
+  /// Quick or cash.
+  Widget _modeButtons() => Row(
+    children: [
+      _choice('تعاملات سريعة', isQuick, () {
+        setState(() => isQuick = true);
+      }),
+      const SizedBox(width: 12),
+      _choice('تعاملات نقدية', !isQuick, () {
+        setState(() => isQuick = false);
+      }),
+    ],
+  );
+
+  /// Buy or sell.
+  Widget _directionButtons() => Row(
+    children: [
+      for (final buy in [true, false]) ...[
+        if (!buy) const SizedBox(width: 12),
+        _choice(buy ? 'شراء' : 'بيع', isBuy == buy, () {
+          setState(() {
+            isBuy = buy;
+            applyOfficialRate();
+          });
+        }),
+      ],
+    ],
+  );
+
+  /// One button for each currency pair.
+  Widget _pairGrid() => GridView.count(
+    shrinkWrap: true,
+    physics: const NeverScrollableScrollPhysics(),
+    crossAxisCount: 2,
+    childAspectRatio: 2.7,
+    crossAxisSpacing: 12,
+    mainAxisSpacing: 12,
+    children: [for (final pair in exchangeRatePairs) _pairButton(pair)],
+  );
+
+  /// The customer, and from which amount one is needed.
+  Widget _customerCard(String? threshold) => Card(
+    color: context.colors.surface,
+    child: ListTile(
+      leading: const Icon(Icons.person_search),
+      title: Text(customer?.fullNameAr ?? 'اضغط لاختيار زبون مسجل'),
+      subtitle: threshold == null
+          ? null
+          : Text(
+              'من $threshold دولار فأكثر يلزم زبون مسجل، '
+              'ويحتاج الموظف موافقة المدير.',
+            ),
+      trailing: customer == null
+          ? null
+          : IconButton(
+              tooltip: 'إزالة الزبون',
+              icon: const Icon(Icons.close),
+              onPressed: () => setState(() => customer = null),
+            ),
+      onTap: _pickCustomer,
+    ),
+  );
+
+  /// The amount, the rate and the result. Each change updates the others.
+  List<Widget> _amountFields() => [
+    _input(
+      'المبلغ',
+      amountController,
+      suffix: inputCurrency,
+      decimals: 2,
+      step: BigInt.from(100),
+      onChanged: () => setState(updateResult),
+    ),
+    const SizedBox(height: 15),
+    _input(
+      'سعر الصرف',
+      rateController,
+      suffix: quote,
+      decimals: 8,
+      step: BigInt.from(1000000),
+      onChanged: () => setState(updateResult),
+    ),
+    Row(
+      children: [
+        Expanded(
+          child: Text(
+            _rateHint,
+            textAlign: TextAlign.right,
+            style: TextStyle(fontSize: 12, color: context.colors.neutral),
+          ),
+        ),
+        IconButton(
+          tooltip: 'تحديث الأسعار',
+          icon: const Icon(Icons.refresh, size: 20),
+          onPressed: _loadRates,
+        ),
+      ],
+    ),
+    const SizedBox(height: 10),
+    _input(
+      'الناتج النهائي',
+      resultController,
+      suffix: outputCurrency,
+      decimals: 2,
+      step: BigInt.from(100),
+      onChanged: updateRateFromResult,
+    ),
+  ];
+
+  /// The calculation in words and its result.
+  Widget _resultCard(BigInt? from, BigInt? value) => Container(
+    padding: const EdgeInsets.all(20),
+    decoration: BoxDecoration(
+      color: context.colors.surface,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: context.colors.border),
+    ),
+    child: Column(
+      children: [
+        Text(
+          from == null || value == null
+              ? 'أدخل المبلغ وسعر الصرف'
+              : '${formatDecimal(from, 2)} $inputCurrency  '
+                    '${reverse ? '÷' : '×'}  ${rateController.text}  =',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: context.colors.ink, fontSize: 17),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          value == null ? '—' : '${formatDecimal(value, 2)} $outputCurrency',
+          style: TextStyle(
+            color: context.colors.ink,
+            fontSize: 24,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  /// Carry out the exchange, with or without printing.
+  Widget _submitButtons(bool ready, ButtonStyle buttonStyle) => Row(
+    children: [
+      Expanded(
+        child: ElevatedButton.icon(
+          onPressed: ready ? () => submit(printReceipt: false) : null,
+          icon: const Icon(Icons.check_circle_outline),
+          label: Text(saving ? 'جارٍ التنفيذ...' : 'تنفيذ'),
+          style: buttonStyle,
+        ),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: ElevatedButton.icon(
+          onPressed: ready ? () => submit(printReceipt: true) : null,
+          icon: const Icon(Icons.print_outlined),
+          label: const Text('تنفيذ وطباعة'),
+          style: buttonStyle,
+        ),
+      ),
+    ],
+  );
 }

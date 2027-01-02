@@ -163,9 +163,8 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
       problem = error.message;
     }
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(problem)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(problem)));
     }
     return null;
   }
@@ -491,7 +490,10 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     bool danger = false,
     int count = 0,
   }) => ListTile(
-    leading: Icon(icon, color: danger ? context.colors.danger : context.colors.ink),
+    leading: Icon(
+      icon,
+      color: danger ? context.colors.danger : context.colors.ink,
+    ),
     title: Text(
       title,
       style: TextStyle(
@@ -720,197 +722,19 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
       },
       onEndDrawerChanged: (open) => _notifications.panelOpen = open,
 
-      appBar: AppBar(
-        backgroundColor: context.colors.bar,
-        foregroundColor: Colors.white,
-        centerTitle: true,
-        title: const Text(
-          'الرئيسية',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        leading: Builder(
-          builder: (drawerContext) => IconButton(
-            tooltip: 'فتح القائمة',
-            icon: const Icon(Icons.menu),
-            onPressed: () => Scaffold.of(drawerContext).openDrawer(),
-          ),
-        ),
-        actions: [
-          Builder(
-            builder: (notificationContext) => IconButton(
-              tooltip: 'الإشعارات',
-              icon: ListenableBuilder(
-                listenable: _notifications,
-                builder: (_, child) => Badge(
-                  key: const ValueKey('unread-notifications'),
-                  isLabelVisible: _notifications.unread > 0,
-                  label: Text('${_notifications.unread}'),
-                  child: child,
-                ),
-                child: const Icon(Icons.notifications_outlined),
-              ),
-              onPressed: () => Scaffold.of(notificationContext).openEndDrawer(),
-            ),
-          ),
-        ],
-      ),
+      appBar: _appBar(),
 
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'أرصدة الصندوق حسب العملة',
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: context.colors.ink,
-              ),
-            ),
-            const SizedBox(height: 10),
-
-            if (isLoadingBalances)
-              const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(20),
-                  child: CircularProgressIndicator(),
-                ),
-              )
-            else if (balancesError != null)
-              Column(
-                children: [
-                  Text(
-                    balancesError!,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: context.colors.danger),
-                  ),
-                  TextButton.icon(
-                    onPressed: refreshBalances,
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('إعادة المحاولة'),
-                  ),
-                ],
-              )
-            else
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final currency in [
-                    ('USD', 'دولار'),
-                    ('JOD', 'دينار أردني'),
-                    ('ILS', 'شيكل'),
-                    ('EUR', 'يورو'),
-                  ])
-                    SizedBox(
-                      width: (MediaQuery.of(context).size.width - 48) / 2,
-                      child: _currencyBalanceCard(currency.$1, currency.$2),
-                    ),
-                ],
-              ),
-
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: refreshBalances,
-                icon: const Icon(Icons.refresh, size: 18),
-                label: const Text('تحديث الأرصدة'),
-              ),
-            ),
-
+            ..._balancesSection(),
             const SizedBox(height: 26),
 
             const SizedBox(height: 26),
 
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                TextButton(
-                  onPressed: openRates,
-                  child: Text(
-                    'عرض الكل',
-                    style: TextStyle(
-                      color: context.colors.brandGreen,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                const Text(
-                  'أسعار العملات',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Card(
-              color: context.colors.surface,
-              elevation: 3,
-              child: Directionality(
-                // The pair on the right, then buying, selling and the prediction.
-                textDirection: TextDirection.rtl,
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            flex: 3,
-                            child: Text(
-                              'زوج العملات',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: context.colors.ink,
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              'شراء',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: context.colors.ink,
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              'بيع',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: context.colors.ink,
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              'التوقع',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: context.colors.ink,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    for (final pair in exchangeRatePairs) ...[
-                      const Divider(height: 1),
-                      rateRow(pair, currentRates[pair]),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-
+            ..._ratesSection(),
             const SizedBox(height: 28),
 
             const Align(
@@ -930,22 +754,191 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         ),
       ),
 
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: selectedIndex.clamp(0, _tabs.length - 1),
-        onTap: handleNavigation,
-        type: BottomNavigationBarType.fixed,
-        backgroundColor: context.colors.bar,
-        selectedItemColor: AppColors.gold,
-        unselectedItemColor: Colors.white60,
-        selectedFontSize: 11,
-        unselectedFontSize: 11,
-        items: [
-          for (final tab in _tabs)
-            BottomNavigationBarItem(icon: Icon(tab.$2), label: tab.$1),
-        ],
-      ),
+      bottomNavigationBar: _bottomBar(),
     );
   }
+
+  /// The menu button, the title and the bell of the notifications.
+  PreferredSizeWidget _appBar() => AppBar(
+    backgroundColor: context.colors.bar,
+    foregroundColor: Colors.white,
+    centerTitle: true,
+    title: const Text(
+      'الرئيسية',
+      style: TextStyle(fontWeight: FontWeight.bold),
+    ),
+    leading: Builder(
+      builder: (drawerContext) => IconButton(
+        tooltip: 'فتح القائمة',
+        icon: const Icon(Icons.menu),
+        onPressed: () => Scaffold.of(drawerContext).openDrawer(),
+      ),
+    ),
+    actions: [
+      Builder(
+        builder: (notificationContext) => IconButton(
+          tooltip: 'الإشعارات',
+          icon: ListenableBuilder(
+            listenable: _notifications,
+            builder: (_, child) => Badge(
+              key: const ValueKey('unread-notifications'),
+              isLabelVisible: _notifications.unread > 0,
+              label: Text('${_notifications.unread}'),
+              child: child,
+            ),
+            child: const Icon(Icons.notifications_outlined),
+          ),
+          onPressed: () => Scaffold.of(notificationContext).openEndDrawer(),
+        ),
+      ),
+    ],
+  );
+
+  /// One button for each of [_tabs].
+  Widget _bottomBar() => BottomNavigationBar(
+    currentIndex: selectedIndex.clamp(0, _tabs.length - 1),
+    onTap: handleNavigation,
+    type: BottomNavigationBarType.fixed,
+    backgroundColor: context.colors.bar,
+    selectedItemColor: AppColors.gold,
+    unselectedItemColor: Colors.white60,
+    selectedFontSize: 11,
+    unselectedFontSize: 11,
+    items: [
+      for (final tab in _tabs)
+        BottomNavigationBarItem(icon: Icon(tab.$2), label: tab.$1),
+    ],
+  );
+
+  /// The balance of the cashbox in each currency.
+  List<Widget> _balancesSection() => [
+    Text(
+      'أرصدة الصندوق حسب العملة',
+      textAlign: TextAlign.right,
+      style: TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.bold,
+        color: context.colors.ink,
+      ),
+    ),
+    const SizedBox(height: 10),
+
+    if (isLoadingBalances)
+      const Center(
+        child: Padding(
+          padding: EdgeInsets.all(20),
+          child: CircularProgressIndicator(),
+        ),
+      )
+    else if (balancesError != null)
+      Column(
+        children: [
+          Text(
+            balancesError!,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: context.colors.danger),
+          ),
+          TextButton.icon(
+            onPressed: refreshBalances,
+            icon: const Icon(Icons.refresh),
+            label: const Text('إعادة المحاولة'),
+          ),
+        ],
+      )
+    else
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final currency in [
+            ('USD', 'دولار'),
+            ('JOD', 'دينار أردني'),
+            ('ILS', 'شيكل'),
+            ('EUR', 'يورو'),
+          ])
+            SizedBox(
+              width: (MediaQuery.of(context).size.width - 48) / 2,
+              child: _currencyBalanceCard(currency.$1, currency.$2),
+            ),
+        ],
+      ),
+
+    Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: refreshBalances,
+        icon: const Icon(Icons.refresh, size: 18),
+        label: const Text('تحديث الأرصدة'),
+      ),
+    ),
+  ];
+
+  /// Buying, selling and the prediction of each pair.
+  Widget _ratesTable() => Card(
+    color: context.colors.surface,
+    elevation: 3,
+    child: Directionality(
+      // The pair on the right, then buying, selling and the prediction.
+      textDirection: TextDirection.rtl,
+      child: Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+            child: Row(
+              children: [
+                _rateHeading('زوج العملات', flex: 3),
+                _rateHeading('شراء', align: TextAlign.center),
+                _rateHeading('بيع', align: TextAlign.center),
+                _rateHeading('التوقع', align: TextAlign.center),
+              ],
+            ),
+          ),
+          for (final pair in exchangeRatePairs) ...[
+            const Divider(height: 1),
+            rateRow(pair, currentRates[pair]),
+          ],
+        ],
+      ),
+    ),
+  );
+
+  /// The exchange rates, with a link to all of them.
+  List<Widget> _ratesSection() => [
+    Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        TextButton(
+          onPressed: openRates,
+          child: Text(
+            'عرض الكل',
+            style: TextStyle(
+              color: context.colors.brandGreen,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        const Text(
+          'أسعار العملات',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+        ),
+      ],
+    ),
+    const SizedBox(height: 12),
+    _ratesTable(),
+  ];
+
+  Widget _rateHeading(String text, {int flex = 2, TextAlign? align}) =>
+      Expanded(
+        flex: flex,
+        child: Text(
+          text,
+          textAlign: align,
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: context.colors.ink,
+          ),
+        ),
+      );
 
   Widget _currencyBalanceCard(String code, String label) {
     final currency = cashboxBalances.firstWhere(

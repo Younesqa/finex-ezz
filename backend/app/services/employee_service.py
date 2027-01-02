@@ -46,6 +46,18 @@ MANAGER_PERMISSION_FIELDS = tuple(
 )
 
 
+# The fields of an employee that can be edited, and their columns.
+EDITABLE_FIELDS = {
+    "full_name_ar": "full_name",
+    "full_name_en": "full_name_en",
+    "identity_number": "identity_number",
+    "phone": "phone",
+    "address": "address",
+    "username": "username",
+    "role": "role",
+}
+
+
 class UserNotFound(Exception):
     pass
 
@@ -466,6 +478,14 @@ def create_user(
         raise
 
 
+def _take_manager_permissions(user: User) -> dict:
+    """Remove them from a demoted manager. Returns the change for the audit log."""
+    taken = [field for field in MANAGER_PERMISSION_FIELDS if getattr(user, field)]
+    for field in MANAGER_PERMISSION_FIELDS:
+        setattr(user, field, False)
+    return {"old": taken, "new": []}
+
+
 def update_user(
     db: Session,
     *,
@@ -503,48 +523,28 @@ def update_user(
         _require_may_add_manager(actor, user.branch_id)
 
     old_values = {
-        "full_name_ar": user.full_name,
-        "full_name_en": user.full_name_en,
-        "identity_number": user.identity_number,
-        "phone": user.phone,
-        "address": user.address,
-        "role": user.role,
-        "username": user.username,
+        field: getattr(user, column) for field, column in EDITABLE_FIELDS.items()
     }
     new_image_key = store_employee_image(image_encoded) if image_encoded else None
     old_image_key = user.id_image_key
-    field_mapping = {
-        "full_name_ar": "full_name",
-        "full_name_en": "full_name_en",
-        "identity_number": "identity_number",
-        "phone": "phone",
-        "address": "address",
-        "username": "username",
-        "role": "role",
-    }
     new_username = changes.get("username", user.username)
     for field, value in changes.items():
-        setattr(user, field_mapping[field], value)
+        setattr(user, EDITABLE_FIELDS[field], value)
     if new_image_key is not None:
         user.id_image_key = new_image_key
 
     changed = {
         field: {
             "old": _json_value(old_values[field]),
-            "new": _json_value(getattr(user, field_mapping[field])),
+            "new": _json_value(getattr(user, EDITABLE_FIELDS[field])),
         }
         for field in changes
-        if old_values[field] != getattr(user, field_mapping[field])
+        if old_values[field] != getattr(user, EDITABLE_FIELDS[field])
     }
     if new_image_key is not None:
         changed["id_image"] = {"replaced": True}
     if demoted:
-        changed["permissions"] = {
-            "old": [f for f in MANAGER_PERMISSION_FIELDS if getattr(user, f)],
-            "new": [],
-        }
-        for field in MANAGER_PERMISSION_FIELDS:
-            setattr(user, field, False)
+        changed["permissions"] = _take_manager_permissions(user)
     try:
         if changed:
             _audit(

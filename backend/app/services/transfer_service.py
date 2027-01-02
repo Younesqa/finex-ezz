@@ -120,6 +120,31 @@ def _validate_idempotency_record(
         )
 
 
+def _earlier_response(
+    db: Session,
+    idempotency_key: UUID,
+    request_data: dict,
+    current_user_id: int,
+    operation_type: str,
+    unfinished_message: str,
+) -> dict | None:
+    """The response of the same request if it was carried out before, else None.
+
+    It locks the key first, so that two equal requests cannot run at the same time.
+    """
+    _acquire_idempotency_lock(db, idempotency_key)
+    existing = _check_idempotency_record(db, idempotency_key)
+    if existing is None:
+        return None
+    _validate_idempotency_record(existing, request_data, current_user_id, operation_type)
+
+    if existing["completed_at"] is not None and existing["response_body"]:
+        return existing["response_body"]
+    if existing["response_status"] is not None:
+        raise TransferAlreadyProcessed(unfinished_message, existing["response_body"])
+    return None
+
+
 def _store_idempotency_record(
     db: Session,
     idempotency_key: UUID,
@@ -216,6 +241,24 @@ def _transfer_view(row) -> dict:
     return {**row, "qr_token": _stored_qr_token(row["qr_token"], row["transaction_id"])}
 
 
+def _lock_active_branches(
+    db: Session, sending_branch_id: int, receiving_branch_id: int
+) -> None:
+    """Both branches must be active, and stay so until the commit."""
+    branches = db.scalars(
+        select(Branch)
+        .where(Branch.branch_id.in_(sorted({sending_branch_id, receiving_branch_id})))
+        .order_by(Branch.branch_id)
+        .with_for_update()
+    ).all()
+    active = {branch.branch_id for branch in branches if branch.is_active}
+
+    if sending_branch_id not in active:
+        raise BranchUnavailable("The sending branch is inactive or unavailable")
+    if receiving_branch_id not in active:
+        raise BranchUnavailable("The receiving branch is inactive or unavailable")
+
+
 def create_transfer(
     db: Session,
     data,
@@ -259,45 +302,20 @@ def create_transfer(
 
     try:
         if idempotency_key is not None:
-            _acquire_idempotency_lock(db, idempotency_key)
+            stored = _earlier_response(
+                db, idempotency_key, request_data, current_user_id, "create_transfer",
+                "Previous request with this idempotency key did not complete successfully",
+            )
+            if stored is not None:
+                # Return stored response with decrypted original QR token
+                return {
+                    "transaction_id": stored["transaction_id"],
+                    "qr_token": _stored_qr_token(
+                        stored["qr_token"], stored["transaction_id"]),
+                    "already_processed": True,
+                }
 
-            # Check existing idempotency record
-            existing = _check_idempotency_record(db, idempotency_key)
-            if existing:
-                _validate_idempotency_record(existing, request_data, current_user_id, "create_transfer")
-                
-                if existing["completed_at"] is not None and existing["response_body"]:
-                    # Return stored response with decrypted original QR token
-                    stored = existing["response_body"]
-                    return {
-                        "transaction_id": stored["transaction_id"],
-                        "qr_token": _stored_qr_token(
-                            stored["qr_token"], stored["transaction_id"]),
-                        "already_processed": True,
-                    }
-                elif existing["response_status"] is not None:
-                    # Request was in progress but failed or was interrupted
-                    raise TransferAlreadyProcessed(
-                        "Previous request with this idempotency key did not complete successfully",
-                        existing["response_body"],
-                    )
-
-        # Validate branches
-        branch_ids = sorted({current_branch_id, receiving_branch_id})
-        branches = db.scalars(
-            select(Branch)
-            .where(Branch.branch_id.in_(branch_ids))
-            .order_by(Branch.branch_id)
-            .with_for_update()
-        ).all()
-        branches_by_id = {branch.branch_id: branch for branch in branches}
-        source_branch = branches_by_id.get(current_branch_id)
-        destination_branch = branches_by_id.get(receiving_branch_id)
-        
-        if source_branch is None or not source_branch.is_active:
-            raise BranchUnavailable("The sending branch is inactive or unavailable")
-        if destination_branch is None or not destination_branch.is_active:
-            raise BranchUnavailable("The receiving branch is inactive or unavailable")
+        _lock_active_branches(db, current_branch_id, receiving_branch_id)
 
         # Execute transfer creation via DB function, which demands this proof
         act_as(db, current_user_id)
@@ -374,9 +392,6 @@ def create_transfer(
             "already_processed": False,
         }
 
-    except (IdempotencyConflict, BranchUnavailable, TransferAlreadyProcessed):
-        db.rollback()
-        raise
     except Exception:
         # Full rollback on any failure prior to commit. No success or 500 record kept.
         db.rollback()
@@ -767,21 +782,13 @@ def collect_transfer(
 
     try:
         if idempotency_key is not None:
-            _acquire_idempotency_lock(db, idempotency_key)
-
-            existing = _check_idempotency_record(db, idempotency_key)
-            if existing:
-                _validate_idempotency_record(existing, request_data, current_user_id, "collect_transfer")
-                
-                if existing["completed_at"] is not None and existing["response_body"]:
-                    # Return stored journal_entry_id - NO re-execution
-                    stored = existing["response_body"]
-                    return stored["journal_entry_id"]
-                elif existing["response_status"] is not None:
-                    raise TransferAlreadyProcessed(
-                        "Previous collect request with this idempotency key did not complete successfully",
-                        existing["response_body"],
-                    )
+            stored = _earlier_response(
+                db, idempotency_key, request_data, current_user_id, "collect_transfer",
+                "Previous collect request with this idempotency key did not complete successfully",
+            )
+            if stored is not None:
+                # Return stored journal_entry_id - NO re-execution
+                return stored["journal_entry_id"]
 
         # Execute collection via DB function (handles accounting atomically), which
         # demands this proof
@@ -820,9 +827,6 @@ def collect_transfer(
 
         return journal_entry_id
 
-    except (IdempotencyConflict, TransferAlreadyProcessed):
-        db.rollback()
-        raise
     except Exception:
         db.rollback()
         raise
@@ -855,21 +859,13 @@ def payout_transfer(
 
     try:
         if idempotency_key is not None:
-            _acquire_idempotency_lock(db, idempotency_key)
-
-            existing = _check_idempotency_record(db, idempotency_key)
-            if existing:
-                _validate_idempotency_record(existing, request_data, current_user_id, "payout_transfer")
-                
-                if existing["completed_at"] is not None and existing["response_body"]:
-                    # Return stored journal_entry_id - NO re-execution
-                    stored = existing["response_body"]
-                    return stored["journal_entry_id"]
-                elif existing["response_status"] is not None:
-                    raise TransferAlreadyProcessed(
-                        "Previous payout request with this idempotency key did not complete successfully",
-                        existing["response_body"],
-                    )
+            stored = _earlier_response(
+                db, idempotency_key, request_data, current_user_id, "payout_transfer",
+                "Previous payout request with this idempotency key did not complete successfully",
+            )
+            if stored is not None:
+                # Return stored journal_entry_id - NO re-execution
+                return stored["journal_entry_id"]
 
         # The function demands this proof, and at another branch than the receiving one
         # an approved authorization, which the payout uses up.
@@ -909,9 +905,6 @@ def payout_transfer(
 
         return journal_entry_id
 
-    except (IdempotencyConflict, TransferAlreadyProcessed):
-        db.rollback()
-        raise
     except Exception:
         db.rollback()
         raise

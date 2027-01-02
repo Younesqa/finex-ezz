@@ -479,209 +479,11 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
                   () => _blocked = operations == null || operations.isNotEmpty,
                 ),
               ),
-              Text(
-                'بيانات المرسل',
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  color: context.colors.ink,
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-
-              const SizedBox(height: 12),
-
-              // اختيار المرسل المسجل
-              field(
-                'اسم المرسل (زبون مسجل)',
-                sender,
-                hint: 'اختيار زبون من قاعدة البيانات',
-                readOnly: true,
-                onTap: _selectSender,
-              ),
-
-              field(
-                'مدينة المرسل',
-                senderCity,
-                hint: 'تُملأ من بيانات الزبون',
-                readOnly: true,
-                required: false,
-              ),
-
-              Text(
-                'بيانات المستفيد',
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  color: context.colors.ink,
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-
-              const SizedBox(height: 12),
-
-              field(
-                'اسم المستفيد',
-                recipient,
-                hint: 'اختيار مستفيد مسجل لهذا الزبون',
-                readOnly: true,
-                onTap: _selectBeneficiary,
-              ),
-
-              field(
-                'مدينة المستفيد',
-                recipientCity,
-                hint: 'تُملأ من بيانات المستفيد',
-                readOnly: true,
-                required: false,
-              ),
-
-              field(
-                'هاتف المستفيد',
-                recipientPhone,
-                hint: 'يُملأ من بيانات المستفيد',
-                readOnly: true,
-                required: false,
-              ),
-
-              const Text(
-                'فرع الاستلام',
-                textAlign: TextAlign.right,
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 7),
-              if (_branchesLoading) const LinearProgressIndicator(),
-              if (_branchLoadError != null)
-                ListTile(
-                  title: Text(
-                    _branchLoadError!,
-                    textDirection: TextDirection.rtl,
-                  ),
-                  trailing: IconButton(
-                    onPressed: _loadBranches,
-                    icon: const Icon(Icons.refresh),
-                  ),
-                ),
-              ValueListenableBuilder<List<BranchRecord>>(
-                valueListenable: BranchDirectory.records,
-                builder: (context, branches, _) {
-                  final activeBranches = branches
-                      .where((branch) => branch.active)
-                      .toList();
-                  return DropdownButtonFormField<int>(
-                    initialValue: receivingBranchId,
-                    isExpanded: true,
-                    decoration: decoration(
-                      'اختر الفرع الذي سيستلم منه المستفيد',
-                    ),
-                    items: activeBranches
-                        .map(
-                          (branch) => DropdownMenuItem<int>(
-                            value: branch.id,
-                            child: Text(
-                              branch.name,
-                              textAlign: TextAlign.right,
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (value) =>
-                        setState(() => receivingBranchId = value),
-                    validator: (value) =>
-                        value == null ||
-                            !activeBranches.any((b) => b.id == value)
-                        ? 'يجب تحديد فرع استلام نشط'
-                        : null,
-                  );
-                },
-              ),
-              const SizedBox(height: 17),
-              Text(
-                'تُحمّل الفروع النشطة من Backend. اختيار الفرع لا يمنع الصرف من فرع آخر مخوّل.',
-                textAlign: TextAlign.right,
-                style: TextStyle(fontSize: 11, color: context.colors.muted),
-              ),
-              const SizedBox(height: 17),
-
-              Text(
-                'تفاصيل الحوالة',
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  color: context.colors.ink,
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-
-              const SizedBox(height: 12),
-
-              if (_currencyLoadError != null)
-                ListTile(
-                  title: Text(
-                    _currencyLoadError!,
-                    textDirection: TextDirection.rtl,
-                  ),
-                  trailing: IconButton(
-                    onPressed: _loadCurrencies,
-                    icon: const Icon(Icons.refresh),
-                  ),
-                ),
-              DropdownButtonFormField<int>(
-                // Rebuilt once the currencies arrive to pick up the default.
-                key: ValueKey('currency-${_currencies.length}'),
-                initialValue: _currencyId,
-                isExpanded: true,
-                decoration: decoration('العملة'),
-                items: [
-                  for (final currency in _currencies)
-                    DropdownMenuItem<int>(
-                      value: currency.id,
-                      enabled: currency.available,
-                      child: Text(
-                        currency.available
-                            ? currency.code
-                            : '${currency.code} (غير مفعّلة محاسبياً)',
-                        style: currency.available
-                            ? null
-                            : TextStyle(color: context.colors.muted),
-                      ),
-                    ),
-                ],
-                onChanged: (value) => setState(() => _currencyId = value),
-                validator: (value) => value == null ? 'اختر العملة' : null,
-              ),
-
-              const SizedBox(height: 17),
-
-              _moneyField(
-                'المبلغ',
-                amount,
-                (cents) => cents <= 0 ? 'أدخل مبلغاً صحيحاً أكبر من صفر' : null,
-              ),
-
-              if (_currency?.feeType == null)
-                _moneyField('العمولة', fee, (_) => null),
-
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: context.colors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Column(
-                  children: [
-                    _line('المبلغ', formatCents(_amountCents)),
-                    _line('العمولة', formatCents(_feeCents)),
-                    const Divider(),
-                    _line(
-                      'الإجمالي $_currencyCode',
-                      formatCents(_amountCents + _feeCents),
-                      bold: true,
-                    ),
-                  ],
-                ),
-              ),
-
+              ..._senderSection(),
+              ..._beneficiarySection(),
+              ..._receivingBranchSection(),
+              ..._amountSection(),
+              _totalsCard(),
               const SizedBox(height: 10),
 
               Text(
@@ -695,39 +497,225 @@ class _OutgoingTransferScreenState extends State<OutgoingTransferScreen> {
 
               const SizedBox(height: 20),
 
-              SizedBox(
-                height: 52,
-                child: ElevatedButton(
-                  key: const ValueKey('issue-button'),
-                  onPressed: _submitting || _blocked ? null : submit,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.gold,
-                    foregroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  child: _submitting
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text(
-                          'إصدار الحوالة',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 17,
-                          ),
-                        ),
-                ),
-              ),
+              _issueButton(),
             ],
           ),
         ),
       ),
     );
   }
+
+  /// The registered customer who sends the money.
+  List<Widget> _senderSection() => [
+    _sectionTitle('بيانات المرسل'),
+
+    const SizedBox(height: 12),
+
+    // اختيار المرسل المسجل
+    field(
+      'اسم المرسل (زبون مسجل)',
+      sender,
+      hint: 'اختيار زبون من قاعدة البيانات',
+      readOnly: true,
+      onTap: _selectSender,
+    ),
+
+    field(
+      'مدينة المرسل',
+      senderCity,
+      hint: 'تُملأ من بيانات الزبون',
+      readOnly: true,
+      required: false,
+    ),
+  ];
+
+  /// Who receives the money. Everything comes from the chosen beneficiary.
+  List<Widget> _beneficiarySection() => [
+    _sectionTitle('بيانات المستفيد'),
+
+    const SizedBox(height: 12),
+
+    field(
+      'اسم المستفيد',
+      recipient,
+      hint: 'اختيار مستفيد مسجل لهذا الزبون',
+      readOnly: true,
+      onTap: _selectBeneficiary,
+    ),
+
+    field(
+      'مدينة المستفيد',
+      recipientCity,
+      hint: 'تُملأ من بيانات المستفيد',
+      readOnly: true,
+      required: false,
+    ),
+
+    field(
+      'هاتف المستفيد',
+      recipientPhone,
+      hint: 'يُملأ من بيانات المستفيد',
+      readOnly: true,
+      required: false,
+    ),
+  ];
+
+  /// The branch where the money is collected.
+  List<Widget> _receivingBranchSection() => [
+    const Text(
+      'فرع الاستلام',
+      textAlign: TextAlign.right,
+      style: TextStyle(fontWeight: FontWeight.bold),
+    ),
+    const SizedBox(height: 7),
+    if (_branchesLoading) const LinearProgressIndicator(),
+    if (_branchLoadError != null)
+      ListTile(
+        title: Text(_branchLoadError!, textDirection: TextDirection.rtl),
+        trailing: IconButton(
+          onPressed: _loadBranches,
+          icon: const Icon(Icons.refresh),
+        ),
+      ),
+    ValueListenableBuilder<List<BranchRecord>>(
+      valueListenable: BranchDirectory.records,
+      builder: (context, branches, _) {
+        final activeBranches = branches
+            .where((branch) => branch.active)
+            .toList();
+        return DropdownButtonFormField<int>(
+          initialValue: receivingBranchId,
+          isExpanded: true,
+          decoration: decoration('اختر الفرع الذي سيستلم منه المستفيد'),
+          items: activeBranches
+              .map(
+                (branch) => DropdownMenuItem<int>(
+                  value: branch.id,
+                  child: Text(branch.name, textAlign: TextAlign.right),
+                ),
+              )
+              .toList(),
+          onChanged: (value) => setState(() => receivingBranchId = value),
+          validator: (value) =>
+              value == null || !activeBranches.any((b) => b.id == value)
+              ? 'يجب تحديد فرع استلام نشط'
+              : null,
+        );
+      },
+    ),
+    const SizedBox(height: 17),
+    Text(
+      'تُحمّل الفروع النشطة من Backend. اختيار الفرع لا يمنع الصرف من فرع آخر مخوّل.',
+      textAlign: TextAlign.right,
+      style: TextStyle(fontSize: 11, color: context.colors.muted),
+    ),
+    const SizedBox(height: 17),
+  ];
+
+  /// The currency, the amount and the fee.
+  List<Widget> _amountSection() => [
+    _sectionTitle('تفاصيل الحوالة'),
+
+    const SizedBox(height: 12),
+
+    if (_currencyLoadError != null)
+      ListTile(
+        title: Text(_currencyLoadError!, textDirection: TextDirection.rtl),
+        trailing: IconButton(
+          onPressed: _loadCurrencies,
+          icon: const Icon(Icons.refresh),
+        ),
+      ),
+    DropdownButtonFormField<int>(
+      // Rebuilt once the currencies arrive to pick up the default.
+      key: ValueKey('currency-${_currencies.length}'),
+      initialValue: _currencyId,
+      isExpanded: true,
+      decoration: decoration('العملة'),
+      items: [
+        for (final currency in _currencies)
+          DropdownMenuItem<int>(
+            value: currency.id,
+            enabled: currency.available,
+            child: Text(
+              currency.available
+                  ? currency.code
+                  : '${currency.code} (غير مفعّلة محاسبياً)',
+              style: currency.available
+                  ? null
+                  : TextStyle(color: context.colors.muted),
+            ),
+          ),
+      ],
+      onChanged: (value) => setState(() => _currencyId = value),
+      validator: (value) => value == null ? 'اختر العملة' : null,
+    ),
+
+    const SizedBox(height: 17),
+
+    _moneyField(
+      'المبلغ',
+      amount,
+      (cents) => cents <= 0 ? 'أدخل مبلغاً صحيحاً أكبر من صفر' : null,
+    ),
+
+    if (_currency?.feeType == null) _moneyField('العمولة', fee, (_) => null),
+  ];
+
+  /// The amount, the fee and their total.
+  Widget _totalsCard() => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: context.colors.surface,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      children: [
+        _line('المبلغ', formatCents(_amountCents)),
+        _line('العمولة', formatCents(_feeCents)),
+        const Divider(),
+        _line(
+          'الإجمالي $_currencyCode',
+          formatCents(_amountCents + _feeCents),
+          bold: true,
+        ),
+      ],
+    ),
+  );
+
+  /// Sends the transfer. Off while another one waits for its result.
+  Widget _issueButton() => SizedBox(
+    height: 52,
+    child: ElevatedButton(
+      key: const ValueKey('issue-button'),
+      onPressed: _submitting || _blocked ? null : submit,
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppColors.gold,
+        foregroundColor: Colors.black,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      child: _submitting
+          ? const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Text(
+              'إصدار الحوالة',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+            ),
+    ),
+  );
+
+  Widget _sectionTitle(String text) => Text(
+    text,
+    textAlign: TextAlign.right,
+    style: TextStyle(
+      color: context.colors.ink,
+      fontSize: 17,
+      fontWeight: FontWeight.bold,
+    ),
+  );
 
   Widget _line(String label, String value, {bool bold = false}) {
     return Padding(
