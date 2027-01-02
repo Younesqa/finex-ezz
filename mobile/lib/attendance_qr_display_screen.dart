@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'app_theme.dart';
@@ -27,6 +28,8 @@ class AttendanceQrDisplayScreen extends StatefulWidget {
 
 class _AttendanceQrDisplayScreenState extends State<AttendanceQrDisplayScreen>
     with WidgetsBindingObserver {
+  /// Android's MainActivity answers it; elsewhere the screen may go dark.
+  static const _screen = OptionalMethodChannel('finex/screen');
   static const _retryAfterLostConnection = Duration(seconds: 5);
   static const _retryAfterRefusal = Duration(seconds: 30);
 
@@ -46,12 +49,14 @@ class _AttendanceQrDisplayScreenState extends State<AttendanceQrDisplayScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_screen.invokeMethod<void>('keepOn', true));
     _start();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_screen.invokeMethod<void>('keepOn', false));
     _stopTimers();
     if (widget.client == null) _client.close();
     super.dispose();

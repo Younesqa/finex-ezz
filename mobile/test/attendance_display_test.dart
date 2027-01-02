@@ -2,15 +2,18 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile/attendance_display_devices_screen.dart';
 import 'package:mobile/attendance_qr_display_screen.dart';
 import 'package:mobile/login.dart';
+import 'package:mobile/main.dart';
 import 'package:mobile/services/attendance_display.dart';
 import 'package:mobile/services/attendance_service.dart';
 import 'package:mobile/services/auth_service.dart';
+import 'package:mobile/services/session_manager.dart';
 import 'package:mobile/session_context.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -268,6 +271,42 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await tester.pump();
       expect(find.byType(QrImageView), findsOneWidget);
+    });
+
+    testWidgets('a registered device shows the code again after a restart', (
+      tester,
+    ) async {
+      await store.save(_credential);
+      final screen = <Object?>[];
+      const channel = MethodChannel('finex/screen');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        screen.add(call.arguments);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final sessions = SessionManager(
+        authService: AuthService(storage: MemoryStorage()),
+      );
+      addTearDown(sessions.dispose);
+      final display = FakeDisplayServer();
+      await http.runWithClient(() async {
+        await tester.pumpWidget(
+          FinExApp(sessionManager: sessions, displayStore: store),
+        );
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+        expect(find.byType(QrImageView), findsOneWidget);
+        expect(display.requests.single.headers['X-Display-Token'], _token);
+        expect(screen, [true]);
+
+        await tester.pageBack();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byType(LoginScreen), findsOneWidget);
+        expect(screen, [true, false]);
+      }, () => MockClient(display.answer));
     });
 
     testWidgets('an unregistered device asks the server for nothing', (

@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
+import 'attendance_qr_display_screen.dart';
 import 'dashboards/manager_dashboard.dart';
 import 'dashboards/employee_dashboard.dart';
 import 'change_password_screen.dart';
 import 'login.dart';
 import 'session_context.dart';
 import 'services/api_config.dart';
+import 'services/attendance_display.dart';
 import 'services/auth_service.dart';
 import 'services/session_manager.dart';
 
@@ -23,11 +25,13 @@ class FinExApp extends StatefulWidget {
   const FinExApp({
     super.key,
     this.sessionManager,
+    this.displayStore = const DisplayCredentialStore(),
     this.navigatorKey,
     this.extraNavigatorObservers = const [],
   });
 
   final SessionManager? sessionManager;
+  final DisplayCredentialStore displayStore;
   final GlobalKey<NavigatorState>? navigatorKey;
   final List<NavigatorObserver> extraNavigatorObservers;
 
@@ -79,6 +83,20 @@ class _FinExAppState extends State<FinExApp> {
       if (user == null) {
         FinExSession.clear();
         setState(() => _bootstrapState = _BootstrapState.login);
+        // A branch screen shows the code again after a restart, without a user.
+        // Going back leads to the sign-in screen.
+        final display = await widget.displayStore.read();
+        if (!mounted || display == null || !_routeObserver.isLoginCurrent) {
+          return;
+        }
+        unawaited(
+          _navigatorKey.currentState?.push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  AttendanceQrDisplayScreen(store: widget.displayStore),
+            ),
+          ),
+        );
         return;
       }
 

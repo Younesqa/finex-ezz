@@ -162,6 +162,7 @@ jobs:
           python tests/transfer_e2e_data.py verify "$tag"
           run attendance $data/attendance_e2e_data.py seed
           python $data/attendance_e2e_data.py verify "$tag"
+          run attendance_display $data/attendance_e2e_data.py seed
           run payout_authorization $data/payout_authorization_e2e_data.py seed
           python $data/payout_authorization_e2e_data.py verify "$tag"
           run notifications $data/payout_authorization_e2e_data.py seed
