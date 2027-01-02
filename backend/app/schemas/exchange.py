@@ -54,6 +54,9 @@ class ExchangeResponse(BaseModel):
     review_notes: str | None
     reviewed_by_name: str | None
     created_at: datetime
+    cancel_reason: str | None = None    # of one that was completed before
+    # Whether the caller may take it back now; see finex_api_cancel_exchange().
+    can_cancel: bool = False
 
 
 class ExchangeCurrency(BaseModel):

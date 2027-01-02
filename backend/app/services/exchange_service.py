@@ -22,6 +22,8 @@ from app.services.transfer_service import (
     _check_idempotency_record,
     _store_idempotency_record,
     _validate_idempotency_record,
+    cancel_transaction,
+    has_cancellations,
     list_transfer_currencies,
 )
 
@@ -71,6 +73,7 @@ _VIEW = """
            t.customer_id, c.full_name_ar AS customer_name,
            t.user_id AS employee_id, u.full_name AS employee_name, b.branch_name,
            t.notes, a.review_notes, reviewer.full_name AS reviewed_by_name, t.created_at
+           {cancellation}
     FROM transactions t
     JOIN currencies paid ON paid.currency_id = t.from_currency_id
     JOIN currencies received ON received.currency_id = t.to_currency_id
@@ -86,9 +89,28 @@ _VIEW = """
     LEFT JOIN customers c ON c.customer_id = t.customer_id
     LEFT JOIN approvals a ON a.transaction_id = t.transaction_id
     LEFT JOIN users reviewer ON reviewer.user_id = a.reviewed_by
+    {cancellation_joins}
     WHERE t.transaction_type = 'exchange'
       AND (t.user_id = :actor OR (:manager AND t.branch_id = :branch))
 """
+_CANCELLATION = """,
+           k.reason AS cancel_reason,
+           :manager AND t.branch_id = :branch AND t.transaction_status = 'completed'
+               -- When it was completed.
+               AND (coalesce(a.reviewed_at, t.created_at) AT TIME ZONE 'Asia/Hebron')::date
+                   = (now() AT TIME ZONE 'Asia/Hebron')::date AS can_cancel
+"""
+_CANCELLATION_JOINS = """
+    LEFT JOIN transaction_cancellations k ON k.transaction_id = t.transaction_id
+"""
+
+
+def _view(db: Session) -> str:
+    known = has_cancellations(db)
+    return _VIEW.format(
+        cancellation=_CANCELLATION if known else "",
+        cancellation_joins=_CANCELLATION_JOINS if known else "",
+    )
 
 
 def _commit(db: Session, operation):
@@ -121,7 +143,7 @@ def _scope(actor: User) -> dict:
 def _get(db: Session, scope: dict, transaction_id: int) -> dict:
     act_as(db, scope["actor"])    # customers have row-level security
     row = db.execute(
-        text(f"{_VIEW} AND t.transaction_id = :id"), {**scope, "id": transaction_id}
+        text(f"{_view(db)} AND t.transaction_id = :id"), {**scope, "id": transaction_id}
     ).mappings().one_or_none()
     if row is None:
         raise ExchangeNotFound
@@ -135,7 +157,7 @@ def list_exchanges(
     act_as(db, actor.user_id)
     rows = db.execute(
         text(
-            f"""{_VIEW} AND (CAST(:status AS text) IS NULL OR t.transaction_status = :status)
+            f"""{_view(db)} AND (CAST(:status AS text) IS NULL OR t.transaction_status = :status)
                 ORDER BY t.transaction_id DESC OFFSET :skip LIMIT :limit"""
         ),
         {**_scope(actor), "status": status, "skip": skip, "limit": limit},
@@ -218,4 +240,12 @@ def decide_exchange(
         db.commit()
 
     _commit(db, operation)
+    return _get(db, scope, transaction_id)
+
+
+def cancel_exchange(db: Session, *, actor: User, transaction_id: int, reason: str) -> dict:
+    """Takes a completed one back. Migration e6c4a9d1b735 has the rules; repeating the same
+    request changes nothing."""
+    scope = _scope(actor)
+    cancel_transaction(db, "exchange", scope["actor"], transaction_id, reason)
     return _get(db, scope, transaction_id)

@@ -39,6 +39,7 @@ void main() {
     WidgetTester tester,
     String status, {
     String? qrToken,
+    bool canCancel = false,
   }) async {
     tester.view
       ..physicalSize = const Size(900, 2000)
@@ -50,6 +51,7 @@ void main() {
           transfer: TransferView.fromJson({
             ...transferJson(status: status),
             'qr_token': qrToken,
+            'can_cancel': canCancel,
           }),
           service: service,
         ),
@@ -218,6 +220,7 @@ void main() {
       ('approved', 't', true),
       ('completed', 't', true),
       ('rejected', 't', false),
+      ('cancelled', 't', false),
       // The server cannot read it any more.
       ('approved', null, false),
     ]) {
@@ -225,5 +228,82 @@ void main() {
       await show(tester, status, qrToken: token);
       expect(qr, shown ? findsOneWidget : findsNothing, reason: '$status $token');
     }
+  });
+
+  final cancel = find.byKey(const ValueKey('cancel-transfer'));
+
+  Future<void> giveReason(WidgetTester tester, String reason) async {
+    await tester.tap(cancel);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('payout-reason')), reason);
+    await tester.tap(find.byKey(const ValueKey('payout-reason-confirm')));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a collected transfer is cancelled with a reason', (
+    tester,
+  ) async {
+    await signIn('1', _issuer);
+    await show(tester, 'approved', qrToken: 't', canCancel: true);
+    backend.reply = jsonReply({
+      ...transferJson(status: 'cancelled'),
+      'qr_token': 't',
+      'cancel_reason': 'طلب الزبون',
+    });
+    await giveReason(tester, 'لا');
+    expect(backend.requests, isEmpty, reason: 'the reason is too short');
+    expect(find.textContaining('102.50 USD (المبلغ مع العمولة)'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('payout-reason')),
+      'طلب الزبون',
+    );
+    await tester.tap(find.byKey(const ValueKey('payout-reason-confirm')));
+    await tester.pumpAndSettle();
+    final sent = backend.requests.single;
+    expect(sent.url.path, '/transfers/1/cancellation');
+    expect(sent.body, '{"reason":"طلب الزبون"}');
+    expect(find.text('ملغاة'), findsOneWidget);
+    expect(find.text('سبب الإلغاء: طلب الزبون'), findsOneWidget);
+    expect(cancel, findsNothing);
+    expect(find.byKey(const ValueKey('transfer-qr')), findsNothing);
+  });
+
+  testWidgets('only what the server allows can be cancelled', (tester) async {
+    await signIn('1', _issuer);
+    await show(tester, 'approved');
+    expect(cancel, findsNothing);
+  });
+
+  testWidgets('a refused cancellation says why and shows the new state', (
+    tester,
+  ) async {
+    await signIn('1', _issuer);
+    await show(tester, 'approved', canCancel: true);
+    backend.onRequest = (request) async {
+      backend.reply = request.method == 'POST'
+          ? jsonReply({'detail': 'صُرفت الحوالة للمستفيد، فلا يمكن إلغاؤها.'}, 409)
+          : jsonReply(transferJson(status: 'completed'));
+      return null;
+    };
+    await giveReason(tester, 'طلب الزبون');
+    expect(find.textContaining('فلا يمكن إلغاؤها'), findsOneWidget);
+    expect(find.text('مصروفة للمستفيد'), findsOneWidget);
+    expect(cancel, findsNothing);
+  });
+
+  testWidgets('a cancellation whose answer was lost is found again', (
+    tester,
+  ) async {
+    await signIn('1', _issuer);
+    await show(tester, 'pending', canCancel: true);
+    backend.onRequest = (request) async {
+      if (request.method == 'POST') throw http.ClientException('lost');
+      backend.reply = jsonReply(transferJson(status: 'cancelled'));
+      return null;
+    };
+    await giveReason(tester, 'طلب الزبون');
+    expect(find.text('ملغاة'), findsOneWidget);
+    expect(find.textContaining('انقطع'), findsNothing);
+    expect(_collect, findsNothing);
   });
 }

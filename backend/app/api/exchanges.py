@@ -3,11 +3,13 @@ from contextlib import contextmanager
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, status
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.api.transfers import idempotency_conflict
+from app.core.db_errors import business_error
 from app.core.dependencies import get_current_user
-from app.core.permissions import require_permission
+from app.core.permissions import require_manager, require_permission
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.exchange import (
@@ -17,6 +19,7 @@ from app.schemas.exchange import (
     ExchangeResponse,
     ExchangeStatus,
 )
+from app.schemas.transfer import CancelRequest
 from app.services import exchange_service as service
 from app.services.transfer_service import IdempotencyConflict
 
@@ -89,3 +92,20 @@ def decide_exchange(
         return service.decide_exchange(
             db, actor=current_user, transaction_id=transaction_id, **payload.model_dump()
         )
+
+
+@router.post("/{transaction_id}/cancellation", response_model=ExchangeResponse)
+def cancel_exchange(
+    payload: CancelRequest,
+    transaction_id: int = Path(gt=0, le=2**31 - 1),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_manager),
+):
+    """Takes a completed exchange back on its own day: both amounts return, at its rate."""
+    try:
+        return service.cancel_exchange(
+            db, actor=current_user, transaction_id=transaction_id, reason=payload.reason
+        )
+    except DBAPIError as exc:
+        refusal = business_error(exc, forbidden="لا يلغي عمليات الصرافة إلا مدير الفرع.")
+        raise refusal or exc from exc

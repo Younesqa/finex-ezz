@@ -337,6 +337,43 @@ void main() {
     expect(find.text('رفض'), findsNothing);
   });
 
+  testWidgets('a completed exchange is taken back with a reason', (
+    tester,
+  ) async {
+    var state = <String, dynamic>{..._record(), 'can_cancel': true};
+    final api = await RecordingApi.signIn((request) {
+      if (request.method == 'GET') return jsonReply([state]);
+      state = {
+        ..._record(status: 'cancelled'),
+        'cancel_reason': 'خطأ في المبلغ',
+      };
+      return jsonReply(state);
+    });
+    final service = ExchangeService(
+      apiClient: api.client,
+      store: PendingOperationStore(storage: MemoryStorage(), name: 'exchange'),
+    );
+    await showScreen(tester, ExchangeRecordsScreen(service: service));
+    await tester.tap(find.text('إلغاء العملية'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('يعود 360.00 ILS إلى صندوق Ali، ويخرج منه 100.00 USD'),
+      findsOneWidget,
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('payout-reason')),
+      'خطأ في المبلغ',
+    );
+    await tester.tap(find.byKey(const ValueKey('payout-reason-confirm')));
+    await tester.pumpAndSettle();
+    final sent = api.sent('POST').single;
+    expect(sent.url.path, '/exchanges/55/cancellation');
+    expect(jsonDecode(sent.body), {'reason': 'خطأ في المبلغ'});
+    expect(find.textContaining('سبب الإلغاء: خطأ في المبلغ'), findsOneWidget);
+    expect(find.text('إلغاء العملية'), findsNothing);
+    expect(find.text('طباعة السند'), findsNothing);
+  });
+
   testWidgets('a manager saves rates and the margin on the server', (
     tester,
   ) async {

@@ -432,7 +432,10 @@ def test_http_responses_describe_the_transfer(env, api):
     hidden = {name: None for name in view
               if name.startswith(("sender_", "beneficiary_"))}
     assert view["sender_name"] == view["beneficiary_name"] == "Test"
-    assert seen.json() == {**view, **hidden, "cashbox_ids": [env.receiver.cashbox_id]}
+    # Only the sending branch may cancel it.
+    assert view["can_cancel"] is True
+    assert seen.json() == {**view, **hidden, "cashbox_ids": [env.receiver.cashbox_id],
+                           "can_cancel": False}
     by_qr = api("/transfers/qr/lookup", {"qr_token": created["qr_token"]}, cashier, None)
     assert by_qr.json() == seen.json()
 

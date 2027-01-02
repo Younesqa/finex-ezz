@@ -75,6 +75,8 @@ const voucherKinds = {
   'customer_transfer': 'سند قيد بين زبونين',
   'customer_transfer_void': 'إلغاء سند قيد',
   'capital_void': 'إلغاء إيداع رأس مال',
+  'transfer_cancel': 'إلغاء حوالة',
+  'exchange_cancel': 'إلغاء شراء / بيع عملات',
 };
 
 /// A posted entry; one without [movements] moved no cash. Amounts stay

@@ -151,7 +151,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     super.dispose();
   }
 
-  /// The unusual transfer itself. Without it the notification is only read.
+  /// The unusual or cancelled transfer itself. Without it the notification is only read.
   Future<Widget?> _alertedTransfer(AppNotification item) async {
     var problem = 'الحوالة غير متاحة في فرعك.';
     try {
@@ -175,6 +175,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     final manager = FinExSession.isManager;
     final screen = switch (item.actionType) {
       'transfer_alert' => await _alertedTransfer(item),
+      'exchange' => const ExchangeRecordsScreen(),
       'payout_authorization' => ApprovalsScreen(
         service: _payoutAuthorizations,
         ownRequests: item.type == 'payout_decision',

@@ -26,6 +26,7 @@ import 'package:mobile/services/valuation_rate_service.dart';
 import 'package:mobile/session_context.dart';
 import 'package:mobile/transfer_details_screen.dart';
 
+import 'package:mobile/transfers_archive_screen.dart';
 import 'package:mobile/valuation_rates_screen.dart';
 
 import 'transfer_test_support.dart' show MemoryStorage;
@@ -397,6 +398,22 @@ void main() {
       await waitFor(find.text('102.50 ILS'));
       expect(find.text('0.00 USD'), findsOneWidget);
       expect(find.textContaining('غير مفعّلة محاسبياً'), findsNWidgets(2));
+
+      // Cancelled from the archive: the money leaves the cashbox again.
+      await show(TransfersArchiveScreen(transferService: manager.transfers));
+      await tap(find.textContaining('محصّلة وبانتظار الصرف'));
+      await tap(find.byKey(const ValueKey('cancel-transfer')));
+      await tester.enterText(
+        find.byKey(const ValueKey('payout-reason')),
+        'طلب الزبون الإلغاء',
+      );
+      await tap(find.byKey(const ValueKey('payout-reason-confirm')));
+      await waitFor(find.text('سبب الإلغاء: طلب الزبون الإلغاء'));
+      expect(find.text('ملغاة'), findsOneWidget);
+      expect(find.byKey(const ValueKey('transfer-qr')), findsNothing);
+      await show(CashboxBalancesScreen(service: cashbox));
+      await waitFor(find.text('0.00 ILS'));
+      expect(find.text('102.50 ILS'), findsNothing);
 
       // Other branches stay out of the manager's list.
       await show(CashboxesScreen(service: cashbox));

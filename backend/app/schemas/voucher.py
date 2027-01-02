@@ -8,7 +8,7 @@ VoucherKind = Literal[
     "expense", "tax", "capital", "exchange", "transfer_collect", "transfer_payout",
     "customer_voucher", "expense_void", "opening_balance", "opening_void", "vault",
     "closing_difference", "customer_transfer", "customer_transfer_void",
-    "capital_void",
+    "capital_void", "transfer_cancel", "exchange_cancel",
 ]
 
 CustomerVoucherPurpose = Literal[

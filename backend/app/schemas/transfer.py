@@ -71,6 +71,18 @@ class TransferView(BaseModel):
     approval_status: str | None
     # What the QR code holds. Null when it was encrypted with a key that was replaced.
     qr_token: str | None = None
+    # Why it was cancelled, for the sending branch only.
+    cancel_reason: str | None = None
+    # Whether the caller may cancel it now; see finex_api_cancel_transfer().
+    can_cancel: bool = False
+
+
+class CancelRequest(BaseModel):
+    """Of a transfer or an exchange."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    reason: str = Field(min_length=5, max_length=500)
 
 
 TransferApprovalStatus = Literal["pending", "approved", "rejected"]

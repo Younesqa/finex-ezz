@@ -142,7 +142,11 @@ Map<String, dynamic> transferJson({int id = 1, required String status}) => {
   'transfer_reference': 'FX-$id',
   'transaction_type': 'outgoing_transfer',
   'transaction_status': status,
-  'payout_status': status == 'completed' ? 'paid' : 'pending',
+  'payout_status': switch (status) {
+    'completed' => 'paid',
+    'cancelled' => 'cancelled',
+    _ => 'pending',
+  },
   'amount': '100.00',
   'fee_amount': '2.50',
   'currency_id': 3,

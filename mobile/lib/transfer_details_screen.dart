@@ -66,7 +66,7 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
 
   /// Also of a paid transfer. Before the approval there is nothing to hand out.
   String? get _qrToken =>
-      _notIssued ? null : _transfer.qrToken ?? widget.qrToken;
+      _notIssued || _transfer.isCancelled ? null : _transfer.qrToken ?? widget.qrToken;
 
   bool get _canCollect =>
       _transfer.awaitsCollection &&
@@ -268,6 +268,46 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
     } finally {
       if (mounted) setState(() => _processing = false);
     }
+  }
+
+  Future<void> _cancel() async {
+    final collected = _transfer.awaitsPayout;
+    final reason = await askPayoutReason(
+      context,
+      title: 'إلغاء الحوالة',
+      message: collected
+          ? 'يخرج ${_transfer.total} ${_transfer.currencyCode} (المبلغ مع '
+                'العمولة) من الصندوق الذي قبضه، ويجب تسليمه إلى '
+                '${_transfer.senderName ?? 'المرسل'}. تبقى الحوالة في السجل '
+                'بعلامة «ملغاة»، ولا يمكن التراجع عن الإلغاء.'
+          : 'لم يُحصّل مبلغ هذه الحوالة، فلا تتحرك أي أموال. تبقى في السجل '
+                'بعلامة «ملغاة»، ولا يمكن التراجع عن الإلغاء.',
+      confirmLabel: 'إلغاء الحوالة',
+    );
+    if (reason == null || !mounted || _processing) return;
+    setState(() {
+      _processing = true;
+      _error = null;
+    });
+    String? failure;
+    try {
+      _transfer = await _service.cancel(_transfer.transactionId, reason);
+      _completed = null;
+    } on TransferException catch (error) {
+      failure = error.message;
+      try {
+        // It may be cancelled although the answer was lost, or paid meanwhile.
+        _transfer = await _service.findByReference(_transfer.reference);
+        if (_transfer.isCancelled) failure = null;
+      } on TransferException {
+        // The first message says enough.
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _processing = false;
+      _error = failure;
+    });
   }
 
   Future<void> _print() async {
@@ -534,6 +574,12 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
                     ),
                     const SizedBox(height: 8),
                     Chip(label: Text(_transfer.statusLabel)),
+                    if (_transfer.cancelReason case final reason?)
+                      Text(
+                        'سبب الإلغاء: $reason',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: context.colors.danger),
+                      ),
                     if (_qrToken case final token?)
                       QrImageView(
                         key: const ValueKey('transfer-qr'),
@@ -585,6 +631,20 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
               _payoutElsewhere()
             else if (_canPayout)
               _action(TransferOperationType.payout),
+            if (_transfer.canCancel)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: TextButton.icon(
+                  key: const ValueKey('cancel-transfer'),
+                  // An operation without an answer is settled first.
+                  onPressed: _processing || _blocked ? null : _cancel,
+                  icon: const Icon(Icons.undo),
+                  label: const Text('إلغاء الحوالة'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: context.colors.danger,
+                  ),
+                ),
+              ),
           ],
         ),
       ),

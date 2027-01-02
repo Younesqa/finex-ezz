@@ -411,6 +411,36 @@ def _find_transfer(
     )
 
 
+def has_cancellations(db: Session) -> bool:
+    """False for a database without the migration e6c4a9d1b735."""
+    return db.scalar(text("SELECT to_regclass('public.transaction_cancellations') IS NOT NULL"))
+
+
+_CANCELLATION = """
+        CASE WHEN viewer.branch_id = t.branch_id THEN k.reason END AS cancel_reason,
+        coalesce(viewer.branch_id = t.branch_id AND d.payout_status = 'pending' AND (
+            viewer.role = 'manager' AND t.transaction_status IN ('pending', 'approved')
+                AND (t.user_id = viewer.user_id OR a.approval_status IS DISTINCT FROM 'pending')
+            OR t.user_id = viewer.user_id AND viewer.can_issue_transfers
+                AND t.transaction_status = 'pending'), false) AS can_cancel,
+"""
+_CANCELLATION_JOINS = """
+    LEFT JOIN public.users viewer ON viewer.user_id = :viewer_user_id AND viewer.is_active
+    LEFT JOIN public.transaction_cancellations k ON k.transaction_id = t.transaction_id
+"""
+
+
+def _transfer_view_sql(db: Session, *, conditions: str, limit: str = "", search: str = ""):
+    known = has_cancellations(db)
+    return text(TRANSFER_VIEW_SQL.format(
+        conditions=conditions,
+        limit=limit,
+        search=search,
+        cancellation=_CANCELLATION if known else "",
+        cancellation_joins=_CANCELLATION_JOINS if known else "",
+    ))
+
+
 # The people of a transfer come from finex_api_transfer_parties() alone: from the snapshot
 # once the transfer was collected, never from the beneficiary's record of today. It decides
 # from the proven actor who may see them; for everyone else the columns are null.
@@ -452,6 +482,7 @@ TRANSFER_VIEW_SQL = """
         reviewer.full_name AS reviewed_by_name,
         a.reviewed_at,
         a.review_notes,
+        {cancellation}
         -- Encrypted; _transfer_view() opens it. It finds no more than the number above.
         (SELECT r.response_body ->> 'qr_token' FROM public.idempotency_records r
          WHERE r.operation_type = 'create_transfer' AND r.resource_id = t.transaction_id
@@ -481,6 +512,7 @@ TRANSFER_VIEW_SQL = """
         ON c.customer_id = t.customer_id AND c.branch_id = :viewer_branch_id
     LEFT JOIN public.beneficiaries b
         ON b.beneficiary_id = t.beneficiary_id AND b.customer_id = c.customer_id
+    {cancellation_joins}
     WHERE true {search}
     ORDER BY t.transaction_id DESC
     LIMIT :limit
@@ -495,9 +527,7 @@ def get_transfer_view(
     """[viewer_user_id] must be the signed-in user."""
     act_as(db, viewer_user_id)
     row = db.execute(
-        text(TRANSFER_VIEW_SQL.format(
-            conditions="AND t.transaction_id = :transaction_id", limit="", search=""
-        )),
+        _transfer_view_sql(db, conditions="AND t.transaction_id = :transaction_id"),
         {
             "transaction_id": transaction_id,
             "viewer_user_id": viewer_user_id,
@@ -550,11 +580,12 @@ def list_branch_transfers(
         params["transaction_id"] = transaction_id
     act_as(db, viewer_user_id)
     rows = db.execute(
-        text(TRANSFER_VIEW_SQL.format(
+        _transfer_view_sql(
+            db,
             conditions=conditions,
             limit="" if searched else "LIMIT :limit",
             search=searched,
-        )),
+        ),
         params,
     ).mappings()
     return [_transfer_view(row) for row in rows]
@@ -594,7 +625,8 @@ def list_transfer_approvals(
     }
     act_as(db, actor.user_id)
     rows = db.execute(
-        text(TRANSFER_VIEW_SQL.format(
+        _transfer_view_sql(
+            db,
             conditions="""
                 AND t.branch_id = :viewer_branch_id
                 AND (:manager OR t.user_id = :viewer_user_id)
@@ -605,8 +637,7 @@ def list_transfer_approvals(
                       AND (CAST(:status AS text) IS NULL OR x.approval_status = :status))
             """,
             limit="LIMIT :limit",
-            search="",
-        )),
+        ),
         params,
     ).mappings()
     return [_transfer_view(row) for row in rows]
@@ -633,6 +664,33 @@ def decide_transfer(
         db.rollback()
         raise
     return get_transfer_view(db, transaction_id, actor_id)
+
+
+def cancel_transfer(
+    db: Session, *, actor_id: int, transaction_id: int, reason: str
+) -> dict:
+    """Migration e6c4a9d1b735 has the rules. Repeating the same request changes nothing."""
+    cancel_transaction(db, "transfer", actor_id, transaction_id, reason)
+    return get_transfer_view(db, transaction_id, actor_id)
+
+
+def cancel_transaction(
+    db: Session, kind: str, actor_id: int, transaction_id: int, reason: str
+) -> None:
+    """[kind]: transfer or exchange."""
+    def operation() -> None:
+        act_as(db, actor_id)
+        db.execute(
+            text(f"SELECT public.finex_api_cancel_{kind}(:actor, :id, :reason)"),
+            {"actor": actor_id, "id": transaction_id, "reason": reason},
+        )
+        db.commit()
+
+    try:
+        run_with_deadlock_retry(db, operation)
+    except Exception:
+        db.rollback()
+        raise
 
 
 _FEE_RULE = """

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
 import 'exchange_receipt.dart';
+import 'payout_reason_dialog.dart';
 import 'services/exchange_service.dart';
 import 'session_context.dart';
 
@@ -93,10 +94,35 @@ class _ExchangeRecordsScreenState extends State<ExchangeRecordsScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    await _settle(
+      record,
+      () => _service.decide(record.id, decision, notes: notes),
+    );
+  }
+
+  /// Takes a completed exchange back, for a manager on the same day.
+  Future<void> _cancel(ExchangeRecord record) async {
+    final reason = await askPayoutReason(
+      context,
+      title: 'إلغاء العملية #${record.id}',
+      message:
+          'يعود ${record.paid} إلى صندوق ${record.employeeName}، ويخرج منه '
+          '${record.received} ليُسلَّم إلى الزبون. تبقى العملية في السجل '
+          'بعلامة «ملغاة»، ولا يمكن التراجع عن الإلغاء.',
+      confirmLabel: 'إلغاء العملية',
+    );
+    if (reason == null || !mounted) return;
+    await _settle(record, () => _service.cancel(record.id, reason));
+  }
+
+  Future<void> _settle(
+    ExchangeRecord record,
+    Future<ExchangeRecord> Function() send,
+  ) async {
     setState(() => _deciding = record.id);
     String message;
     try {
-      final done = await _service.decide(record.id, decision, notes: notes);
+      final done = await send();
       message = 'العملية #${done.id}: ${done.statusLabel}';
     } on TransferException catch (error) {
       message = error.message;
@@ -121,6 +147,7 @@ class _ExchangeRecordsScreenState extends State<ExchangeRecordsScreen> {
     if (record.reviewedBy != null) 'المراجعة: ${record.reviewedBy}',
     if (record.reviewNotes != null)
       'ملاحظات المراجعة: ${record.reviewNotes}',
+    if (record.cancelReason != null) 'سبب الإلغاء: ${record.cancelReason}',
   ].join('\n');
 
   Widget _card(ExchangeRecord record) {
@@ -168,13 +195,24 @@ class _ExchangeRecordsScreenState extends State<ExchangeRecordsScreen> {
                 ],
               )
             else if (record.isCompleted)
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: TextButton.icon(
-                  onPressed: () => printExchangeReceipt(context, record),
-                  icon: const Icon(Icons.print_outlined),
-                  label: const Text('طباعة السند'),
-                ),
+              Wrap(
+                spacing: 8,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => printExchangeReceipt(context, record),
+                    icon: const Icon(Icons.print_outlined),
+                    label: const Text('طباعة السند'),
+                  ),
+                  if (record.canCancel)
+                    TextButton.icon(
+                      onPressed: busy ? null : () => _cancel(record),
+                      icon: const Icon(Icons.undo),
+                      label: const Text('إلغاء العملية'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: context.colors.danger,
+                      ),
+                    ),
+                ],
               ),
           ],
         ),

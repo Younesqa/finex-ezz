@@ -96,6 +96,8 @@ class TransferView {
     required this.cashboxIds,
     this.approvalStatus,
     this.qrToken,
+    this.cancelReason,
+    this.canCancel = false,
   });
 
   final int transactionId;
@@ -118,10 +120,17 @@ class TransferView {
   /// What the QR code holds, if the backend still knows it.
   final String? qrToken;
 
+  /// Known to the sending branch only.
+  final String? cancelReason;
+
+  /// Whether the server lets the signed-in user cancel it now.
+  final bool canCancel;
+
   String get total => formatCents(parseCents(amount)! + parseCents(fee)!);
   bool get awaitsApproval => status == 'pending' && approvalStatus == 'pending';
   bool get awaitsCollection => status == 'pending' && !awaitsApproval;
   bool get isRejected => status == 'rejected';
+  bool get isCancelled => status == 'cancelled';
   bool get isPaid => payoutStatus == 'paid';
   bool get awaitsPayout => status == 'approved' && payoutStatus == 'pending';
 
@@ -129,6 +138,7 @@ class TransferView {
     'pending' when awaitsApproval => 'بانتظار موافقة مدير الفرع',
     'pending' => 'بانتظار التحصيل من المرسل',
     'rejected' => 'رفضها مدير الفرع',
+    'cancelled' => 'ملغاة',
     'approved' when payoutStatus == 'pending' => 'محصّلة وبانتظار الصرف',
     'completed' => 'مصروفة للمستفيد',
     _ => status,
@@ -158,6 +168,8 @@ class TransferView {
     cashboxIds: (json['cashbox_ids'] as List).cast<int>(),
     approvalStatus: json['approval_status'] as String?,
     qrToken: json['qr_token'] as String?,
+    cancelReason: json['cancel_reason'] as String?,
+    canCancel: json['can_cancel'] == true,
   );
 }
 
@@ -188,7 +200,10 @@ class TransferApproval {
   final DateTime? reviewedAt;
 
   bool get isPending => status == 'pending';
-  String get statusLabel => statusLabels[status] ?? status;
+  /// The employee may have cancelled the transfer before the decision.
+  String get statusLabel => transfer.isCancelled
+      ? transfer.statusLabel
+      : statusLabels[status] ?? status;
 }
 
 class CreateTransferRequest {
@@ -670,6 +685,19 @@ class TransferService {
             ),
           )
           as Map,
+    ),
+  );
+
+  /// Nothing is deleted: what was collected leaves the cashbox again. The server
+  /// does it once, so repeating a request whose answer was lost is harmless.
+  Future<TransferView> cancel(int transactionId, String reason) async => _view(
+    await _read(
+      () => _api.post(
+        Uri.parse(
+          '${ApiConfig.transfersEndpoint}/$transactionId/cancellation',
+        ),
+        body: {'reason': reason},
+      ),
     ),
   );
 

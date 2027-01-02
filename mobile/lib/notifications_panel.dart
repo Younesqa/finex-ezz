@@ -27,6 +27,7 @@ class NotificationsPanel extends StatelessWidget {
     'password_reset_request' => Icons.lock_reset,
     'ai_alert' => Icons.insights_outlined,
     'unusual_transfer' => Icons.warning_amber_rounded,
+    'operation_cancelled' => Icons.undo,
     _ => Icons.notifications_outlined,
   };
 

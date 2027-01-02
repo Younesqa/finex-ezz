@@ -145,6 +145,8 @@ class ExchangeRecord {
       notes = json['notes'] as String?,
       reviewNotes = json['review_notes'] as String?,
       reviewedBy = json['reviewed_by_name'] as String?,
+      cancelReason = json['cancel_reason'] as String?,
+      canCancel = json['can_cancel'] == true,
       createdAt = DateTime.parse(json['created_at'] as String).toLocal();
 
   final int id, employeeId;
@@ -153,6 +155,12 @@ class ExchangeRecord {
   final String employeeName, branchName;
   final String? currentRate, customerName, notes, reviewNotes, reviewedBy;
   final DateTime createdAt;
+
+  /// Why a completed exchange was taken back.
+  final String? cancelReason;
+
+  /// Whether the server lets the signed-in manager take it back now.
+  final bool canCancel;
 
   bool get isPending => status == 'pending';
   bool get isCompleted => status == 'completed';
@@ -210,6 +218,16 @@ class ExchangeService {
         ),
         (data) => ExchangeRecord.fromJson(_map(data)),
       );
+
+  /// Takes a completed exchange back. The server does it once, so repeating a
+  /// request whose answer was lost is harmless.
+  Future<ExchangeRecord> cancel(int id, String reason) => _read(
+    () => _api.post(
+      Uri.parse('${ApiConfig.exchangesEndpoint}/$id/cancellation'),
+      body: {'reason': reason},
+    ),
+    (data) => ExchangeRecord.fromJson(_map(data)),
+  );
 
   Future<void> saveRate({
     required ExchangeOptions options,

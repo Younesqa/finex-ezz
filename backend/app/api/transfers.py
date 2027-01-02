@@ -2,10 +2,10 @@ from datetime import datetime
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Path, Query, status
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from uuid import UUID
 
-from app.core.db_errors import CASHBOX_CLOSED
+from app.core.db_errors import CASHBOX_CLOSED, business_error
 from app.core.dependencies import get_current_user
 from app.core.permissions import (
     require_any_permission,
@@ -15,6 +15,7 @@ from app.core.permissions import (
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.transfer import (
+    CancelRequest,
     TransferApprovalView,
     TransferApprovalStatus,
     TransferCreate,
@@ -307,6 +308,27 @@ def decide_transfer(
         )
     except SQLAlchemyError as exc:
         handle_database_error(exc)
+
+
+@router.post("/{transaction_id}/cancellation", response_model=TransferView)
+def cancel_transfer(
+    payload: CancelRequest,
+    transaction_id: int = Path(gt=0, le=2**31 - 1),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("issue_transfers")),
+):
+    """Of a transfer that was not paid out: by whoever issued it, or, also once its money was
+    collected, by a manager. What was collected leaves the cashbox again."""
+    try:
+        return service.cancel_transfer(
+            db,
+            actor_id=current_user.user_id,
+            transaction_id=transaction_id,
+            reason=payload.reason,
+        )
+    except DBAPIError as exc:
+        refusal = business_error(exc, forbidden="لا تملك صلاحية إلغاء الحوالات.")
+        raise refusal or exc from exc
 
 
 @router.get("/reference/{reference}", response_model=TransferView)
