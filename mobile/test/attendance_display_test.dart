@@ -40,12 +40,16 @@ Map<String, dynamic> deviceJson({int id = 5, bool revoked = false}) => {
 class FakeDisplayServer {
   final List<http.Request> requests = [];
   final List<Object> failures = [];
-  int secondsLeft = 30;
+
+  /// The answers wait for it.
+  Future<void>? gate;
+  int secondsLeft = 5;
 
   late final client = AttendanceDisplayClient(client: MockClient(answer));
 
   Future<http.Response> answer(http.Request request) async {
     requests.add(request);
+    await gate;
     if (failures.isNotEmpty) {
       final failure = failures.removeAt(0);
       if (failure is http.Response) return failure;
@@ -184,25 +188,56 @@ void main() {
       tester,
     ) async {
       await store.save(_credential);
-      server.secondsLeft = 7;
+      server.secondsLeft = 3;
       await show(tester);
       expect(find.byType(QrImageView), findsOneWidget);
       expect(find.text('شاشة المدخل'), findsOneWidget);
 
-      // Opened in the middle of a period: 7 seconds, not 30.
-      server.secondsLeft = 30;
-      await tester.pump(const Duration(seconds: 6));
+      // Opened in the middle of a period: 3 seconds, not 5.
+      server.secondsLeft = 5;
+      await tester.pump(const Duration(seconds: 2));
       expect(server.requests, hasLength(1));
       await tester.pump(const Duration(seconds: 1));
       await tester.pump();
       expect(server.requests, hasLength(2));
       expect(find.byType(QrImageView), findsOneWidget);
 
-      await tester.pump(const Duration(seconds: 29));
+      await tester.pump(const Duration(seconds: 4));
       expect(server.requests, hasLength(2));
       await tester.pump(const Duration(seconds: 1));
       await tester.pump();
       expect(server.requests, hasLength(3));
+    });
+
+    testWidgets('a code stays until the next one arrives, but not for long', (
+      tester,
+    ) async {
+      await store.save(_credential);
+      await show(tester);
+      final gate = Completer<void>();
+      server.gate = gate.future;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 1));
+      expect(server.requests, hasLength(2));
+      expect(find.byType(QrImageView), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(QrImageView), findsNothing);
+      gate.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(QrImageView), findsOneWidget);
+    });
+
+    testWidgets('a device that is revoked loses its code at once', (
+      tester,
+    ) async {
+      await store.save(_credential);
+      await show(tester);
+      server.failures.add(http.Response('{}', 401));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      expect(find.byType(QrImageView), findsNothing);
+      expect(find.textContaining('أُلغي تسجيله'), findsOneWidget);
     });
 
     testWidgets('an expired code disappears while the connection is lost', (
@@ -214,8 +249,8 @@ void main() {
         http.ClientException('lost'),
         http.ClientException('lost'),
       ]);
-      await tester.pump(const Duration(seconds: 30));
-      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 2));
       expect(find.byType(QrImageView), findsNothing);
       expect(find.text('تعذر الاتصال بالخادم.'), findsOneWidget);
 

@@ -62,7 +62,7 @@ class AttendanceEvent(Base):
         DateTime(timezone=True),
         nullable=False,
     )
-    # Number of the 30 second QR period: epoch seconds // 30.
+    # Number of the QR period: epoch seconds // QR_PERIOD_SECONDS.
     qr_window: Mapped[int] = mapped_column(BigInteger, nullable=False)
     client_request_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     created_at: Mapped[datetime] = mapped_column(

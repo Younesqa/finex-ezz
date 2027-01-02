@@ -175,19 +175,22 @@ def test_scan_checks_in_then_out_and_approval_pays(world, engine):  # noqa: F811
         assert fingerprint(conn) == financial
 
 
-def test_code_is_valid_only_in_its_own_30_seconds(world):
+def test_code_changes_every_5_seconds_and_is_accepted_for_5_more(world):
     shown = world.show(world.screen["display_token"])
     assert shown.headers["cache-control"] == "no-store"
-    assert datetime.fromisoformat(shown.json()["expires_at"]) == START + timedelta(seconds=30)
+    assert datetime.fromisoformat(shown.json()["expires_at"]) == START + timedelta(seconds=5)
     old = shown.json()["qr_payload"]
-    world.now = START + timedelta(seconds=30)
+    world.now = START + timedelta(seconds=4.9)
+    assert world.code() == old
+    world.now = START + timedelta(seconds=5)
     assert world.code() != old
+    world.now = START + timedelta(seconds=10)
     assert_refused(world.scan(world.employee, old), 409, "انتهت صلاحية")
     # A clock that is behind does not accept a code of the future either.
     ahead = world.code()
     world.now = START
     assert_refused(world.scan(world.employee, ahead), 409, "انتهت صلاحية")
-    world.now = START + timedelta(seconds=29)
+    world.now = START + timedelta(seconds=9.9)
     assert world.scan(world.employee, old).status_code == 200
 
 

@@ -33,6 +33,10 @@ class _AttendanceQrDisplayScreenState extends State<AttendanceQrDisplayScreen>
   static const _retryAfterLostConnection = Duration(seconds: 5);
   static const _retryAfterRefusal = Duration(seconds: 30);
 
+  /// How long a code stays while the next one is on its way. The server accepts
+  /// it for 5 seconds after its end, so that a scan of it still arrives in time.
+  static const _overlap = Duration(seconds: 2);
+
   late final AttendanceDisplayClient _client =
       widget.client ?? AttendanceDisplayClient();
   DisplayCredential? _credential;
@@ -95,8 +99,7 @@ class _AttendanceQrDisplayScreenState extends State<AttendanceQrDisplayScreen>
     final credential = _credential;
     if (credential == null) return;
     final load = ++_lastLoad;
-    _stopTimers();
-    if (_payload != null) setState(() => _payload = null);
+    _nextLoad?.cancel();
 
     final request = Stopwatch()..start();
     AttendanceQrCode? code;
@@ -109,9 +112,14 @@ class _AttendanceQrDisplayScreenState extends State<AttendanceQrDisplayScreen>
     if (!mounted || load != _lastLoad) return;
 
     if (code == null) {
-      setState(() => _error = failure!.message);
+      final lost = failure!.kind == AttendanceErrorKind.unconfirmed;
+      setState(() {
+        _error = failure!.message;
+        // After a lost connection the code goes when its time is over.
+        if (!lost) _payload = null;
+      });
       _nextLoad = Timer(
-        failure!.kind == AttendanceErrorKind.unconfirmed
+        lost
             ? _retryAfterLostConnection
             : _retryAfterRefusal,
         _load,
@@ -120,13 +128,14 @@ class _AttendanceQrDisplayScreenState extends State<AttendanceQrDisplayScreen>
     }
     // The server read its clock at some moment of the request. The code is
     // hidden as if that was at the start, and replaced as if it was at the end:
-    // an expired code is never shown and the next request never comes too early.
-    final usable = code.remaining - request.elapsed;
+    // a refused code is never shown and the next request never comes too early.
+    _stopTimers();
+    final usable = code.remaining - request.elapsed + _overlap;
     _nextLoad = Timer(code.remaining, _load);
     setState(() {
       _error = null;
       _payload = usable > Duration.zero ? code!.payload : null;
-      _secondsLeft = usable.inSeconds;
+      _secondsLeft = code!.remaining.inSeconds;
     });
     if (_payload == null) return;
     _expiry = Timer(usable, () => setState(() => _payload = null));
@@ -187,7 +196,7 @@ class _AttendanceQrDisplayScreenState extends State<AttendanceQrDisplayScreen>
         ),
         const SizedBox(height: 16),
         if (payload != null)
-          Text('يتجدد الرمز خلال $_secondsLeft ثانية')
+          Text('يتجدد الرمز خلال $_secondsLeft ث')
         else if (error != null) ...[
           Text(
             error,

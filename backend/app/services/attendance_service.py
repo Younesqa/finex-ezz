@@ -22,7 +22,7 @@ from app.models.branch import Branch
 from app.models.user import User
 from app.models.user_wage_history import UserWageHistory
 from app.repositories.auth_repository import is_active_manager, lock_users
-from app.services.attendance_qr_service import authentic_window, qr_window
+from app.services.attendance_qr_service import authentic_window, is_current
 
 
 ATTENDANCE_TIMEZONE = ZoneInfo("Asia/Hebron")
@@ -239,7 +239,7 @@ def scan(
         return _scan_result(db, earlier, replayed=True)
 
     now = server_now()
-    if window != qr_window(now):
+    if not is_current(window, now):
         raise AttendanceConflict("انتهت صلاحية رمز QR. امسح الرمز المعروض حالياً.")
 
     last_scan = db.scalar(

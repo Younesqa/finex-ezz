@@ -1,7 +1,8 @@
 """The central attendance QR code and the branch screens that show it.
 
 Every screen shows the same code. It is derived from the server's clock, so nothing is
-stored, and it names no branch or employee. It is valid only in its own 30 seconds.
+stored, and it names no branch or employee. It changes every 5 seconds
+and is accepted for the 5 seconds after that, too: a scan needs time to reach the server.
 """
 
 import base64
@@ -23,7 +24,7 @@ from app.models.user_audit_event import UserAuditEvent
 from app.repositories.auth_repository import is_active_manager, lock_users
 
 
-QR_PERIOD_SECONDS = 30
+QR_PERIOD_SECONDS = 5
 _PAYLOAD = re.compile(r"finex-attendance:v2:([0-9]{1,12}):([A-Za-z0-9_-]{43})")
 
 
@@ -46,6 +47,11 @@ def _locked_manager(db: Session, actor: User) -> User:
 
 def qr_window(moment: datetime) -> int:
     return int(moment.timestamp()) // QR_PERIOD_SECONDS
+
+
+def is_current(window: int, now: datetime) -> bool:
+    """The code on the screens, or the one before it."""
+    return 0 <= qr_window(now) - window <= 1
 
 
 def _signature(window: int) -> str:
