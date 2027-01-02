@@ -5,7 +5,8 @@ The rules are in finex_api_pay_expense() and finex_api_list_vouchers() of migrat
 b8e3f1a6c924, in finex_api_void_expense() of c7a5d2e8f413, and in
 finex_api_post_customer_voucher() and finex_api_customer_account() of e2c8b5f7a936, and for
 opening balances in f7d3a9c1e584, and between customers in d2a7f4c8e159,
-and for the capital of a branch in a7e2b9d5c413. All take the actor only with the proof.
+for the capital of a branch in a7e2b9d5c413, and for the archive of cash movements in
+b6d3f9a1e728. All take the actor only with the proof.
 """
 
 from datetime import datetime
@@ -71,6 +72,11 @@ _CAPITAL = text("""
 """)
 _VOID_CAPITAL = text("""
     SELECT public.finex_api_void_capital(:actor_id, :entry_id, :reason)
+""")
+_ARCHIVE = text("""
+    SELECT * FROM public.finex_api_cash_archive(
+        :actor_id, :user_id, :vault, :currency_code, :type,
+        CAST(:created_from AS timestamptz), CAST(:created_to AS timestamptz), :skip, :limit)
 """)
 _LIST = text("""
     SELECT * FROM public.finex_api_list_vouchers(
@@ -190,6 +196,14 @@ def capital(db: Session, *, actor_id: int, skip: int, limit: int) -> dict:
     try:
         act_as(db, actor_id)
         return _capital(db, actor_id, skip=skip, limit=limit)
+    except DBAPIError as error:
+        raise _translated(db, error) from error
+
+
+def cash_archive(db: Session, *, actor_id: int, **filters) -> dict:
+    try:
+        act_as(db, actor_id)
+        return db.execute(_ARCHIVE, {"actor_id": actor_id, **filters}).mappings().one()
     except DBAPIError as error:
         raise _translated(db, error) from error
 

@@ -166,6 +166,74 @@ class OpeningBalance {
       isCashbox ? '${balance.amount} ${balance.currency}' : balance.label;
 }
 
+/// The cash movements of the branch that match a filter.
+class CashArchive {
+  CashArchive.fromJson(Map<String, dynamic> json)
+    : owners = [
+        for (final item in json['owners'] as List)
+          ((item as Map)['user_id'] as int, item['full_name'] as String),
+      ],
+      totals = [
+        for (final item in json['totals'] as List)
+          CashArchiveTotal.fromJson(_map(item)),
+      ],
+      count = json['movement_count'] as int,
+      movements = [
+        for (final item in json['movements'] as List)
+          CashArchiveMovement.fromJson(_map(item)),
+      ];
+
+  /// Whoever has or had a cashbox in the branch.
+  final List<(int, String)> owners;
+
+  /// [totals] and [count] are of all that match, [movements] is one page.
+  final List<CashArchiveTotal> totals;
+  final int count;
+  final List<CashArchiveMovement> movements;
+}
+
+class CashArchiveTotal {
+  CashArchiveTotal.fromJson(Map<String, dynamic> json)
+    : currency = json['currency_code'] as String,
+      totalIn = trimDecimal(json['total_in'] as String),
+      totalOut = trimDecimal(json['total_out'] as String);
+
+  final String currency, totalIn, totalOut;
+}
+
+class CashArchiveMovement {
+  CashArchiveMovement.fromJson(Map<String, dynamic> json)
+    : id = json['movement_id'] as int,
+      voucherId = json['entry_id'] as int?,
+      label = voucherKinds[json['kind']] ?? 'حركة نقدية',
+      isDeposit = json['is_deposit'] as bool,
+      amount =
+          '${trimDecimal(json['amount'] as String)} ${json['currency_code']}',
+      balanceAfter =
+          '${trimDecimal(json['balance_after'] as String)} '
+          '${json['currency_code']}',
+      place = json['cashbox_owner'] == null
+          ? 'خزنة الفرع'
+          : 'صندوق ${json['cashbox_owner']}',
+      details = [
+        json['category_name'],
+        json['transfer_reference'],
+        json['description'],
+        if (json['voids_entry_id'] != null)
+          'السند الملغى #${json['voids_entry_id']}',
+      ].nonNulls.join(' — '),
+      createdAt = DateTime.parse(json['created_at'] as String),
+      performedBy = json['performed_by'] as String,
+      voidReason = json['void_reason'] as String?;
+
+  final int id;
+  final int? voucherId;
+  final bool isDeposit;
+  final String label, amount, balanceAfter, place, details, performedBy;
+  final DateTime createdAt;
+  final String? voidReason;
+}
+
 /// What the owner put into the branch.
 class Capital {
   Capital.fromJson(Map<String, dynamic> json)
@@ -328,6 +396,31 @@ class VoucherService {
       body: {'reason': reason},
     ),
     (data) => Voucher.fromJson(_map(data)),
+  );
+
+  /// Only for managers, of the own branch: one cashbox, the [vault], or all.
+  Future<CashArchive> cashArchive({
+    int? userId,
+    bool vault = false,
+    String? currency,
+    bool? deposits,
+    DateTime? from,
+    DateTime? to,
+    int skip = 0,
+  }) => _read(
+    Uri.parse(ApiConfig.cashArchiveEndpoint).replace(
+      queryParameters: {
+        if (userId != null) 'user_id': '$userId',
+        if (vault) 'vault': 'true',
+        if (currency != null) 'currency_code': currency,
+        if (deposits != null) 'type': deposits ? 'deposit' : 'withdrawal',
+        if (from != null) 'created_from': from.toUtc().toIso8601String(),
+        if (to != null) 'created_to': to.toUtc().toIso8601String(),
+        'skip': '$skip',
+        'limit': '$pageSize',
+      },
+    ),
+    (data) => CashArchive.fromJson(_map(data)),
   );
 
   /// Only for managers, of the own branch.

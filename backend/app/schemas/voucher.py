@@ -152,6 +152,47 @@ class OpeningBalance(BaseModel):
     void_reason: str | None
 
 
+class CashArchiveOwner(BaseModel):
+    user_id: int
+    full_name: str
+
+
+class CashArchiveTotal(BaseModel):
+    currency_code: str
+    total_in: Decimal
+    total_out: Decimal
+
+
+class CashArchiveMovement(BaseModel):
+    movement_id: int
+    is_deposit: bool
+    amount: Decimal
+    currency_code: str
+    balance_after: Decimal
+    # None: the vault of the branch.
+    cashbox_owner: str | None
+    performed_by: str
+    created_at: datetime
+    # The voucher of the movement, as Voucher shows it.
+    entry_id: int | None
+    kind: VoucherKind | None
+    category_name: str | None
+    description: str | None
+    transfer_reference: str | None
+    void_reason: str | None
+    voids_entry_id: int | None
+
+
+class CashArchive(BaseModel):
+    """[totals] and [movement_count] are of the whole filter, [movements] is one page,
+    newest first. [owners]: whoever has or had a cashbox in the branch."""
+
+    owners: list[CashArchiveOwner]
+    totals: list[CashArchiveTotal]
+    movement_count: int
+    movements: list[CashArchiveMovement]
+
+
 class CapitalTotal(BaseModel):
     currency_code: str
     amount: Decimal

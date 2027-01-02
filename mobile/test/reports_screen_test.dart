@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mobile/audit_logs_screen.dart';
+import 'package:mobile/cash_archive_screen.dart';
 import 'package:mobile/cashboxes_screen.dart';
 import 'package:mobile/directory_report_screen.dart';
 import 'package:mobile/financial_statement_screen.dart';
@@ -70,6 +71,7 @@ void main() {
     ('الموظفون والفروع', 'أسماء الموظفين', DirectoryReportScreen),
     ('الموظفون والفروع', 'عناوين المراكز والفروع', DirectoryReportScreen),
     ('الأرشيف والرقابة', 'سجل التدقيق', AuditLogsScreen),
+    ('الأرشيف والرقابة', 'أرشيف جميع الحركات المالية', CashArchiveScreen),
   ];
 
   for (final (group, report, screen) in ready) {
@@ -90,7 +92,6 @@ void main() {
 
   const missing = <(String, String)>[
     ('الموظفون والفروع', 'حركات الموظفين'),
-    ('الأرشيف والرقابة', 'أرشيف جميع الحركات المالية'),
   ];
 
   for (final (group, report) in missing) {

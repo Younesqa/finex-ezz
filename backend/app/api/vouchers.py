@@ -13,6 +13,7 @@ from app.models.user import User
 from app.schemas.voucher import (
     Capital,
     CapitalDeposit,
+    CashArchive,
     CustomerAccount,
     CustomerTransferCreate,
     CustomerVoucherCreate,
@@ -203,6 +204,27 @@ def void_capital(
     """The cash leaves the cashbox that received it, if it is still there."""
     return service.void_capital(
         db, actor_id=current_user.user_id, entry_id=entry_id, reason=payload.reason
+    )
+
+
+@router.get("/cash-archive", response_model=CashArchive)
+def get_cash_archive(
+    user_id: int | None = Query(default=None, gt=0, le=2**31 - 1),
+    vault: bool = False,
+    currency_code: Literal["USD", "ILS", "JOD", "EUR"] | None = None,
+    type: Literal["deposit", "withdrawal"] | None = None,
+    created_from: AwareDatetime | None = None,
+    created_to: AwareDatetime | None = None,
+    skip: int = Query(default=0, ge=0, le=2**31 - 1),
+    limit: int = Query(default=50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_manager),
+):
+    """Every cash movement of the own branch: the cashbox of [user_id], the [vault], or all."""
+    return service.cash_archive(
+        db, actor_id=current_user.user_id, user_id=user_id, vault=vault,
+        currency_code=currency_code, type=type, created_from=created_from,
+        created_to=created_to, skip=skip, limit=limit,
     )
 
 

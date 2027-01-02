@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
 import 'audit_logs_screen.dart';
+import 'cash_archive_screen.dart';
 import 'cashboxes_screen.dart';
 import 'directory_report_screen.dart';
 import 'financial_statement_screen.dart';
@@ -78,7 +79,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
       ]),
       _ReportGroup('الأرشيف والرقابة', Icons.fact_check_outlined, [
         _Report('سجل التدقيق', () => const AuditLogsScreen()),
-        const _Report('أرشيف جميع الحركات المالية'),
+        _Report(
+          'أرشيف جميع الحركات المالية',
+          () => const CashArchiveScreen(),
+        ),
       ]),
     ],
   ];
