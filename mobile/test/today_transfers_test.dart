@@ -33,6 +33,25 @@ void main() {
     expect(shown(tester), '7');
   });
 
+  testWidgets('it says whose transfers are counted', (tester) async {
+    final (_, card) = await open(() => jsonReply({'issued': 7}));
+    for (final (manager, words) in [
+      (true, 'حوالات كل موظفي فرعك اليوم'),
+      (false, 'الحوالات التي أصدرتها اليوم'),
+    ]) {
+      FinExSession.setVerifiedSession(
+        user: 'ali',
+        branch: '1',
+        branchLabel: 'الخليل',
+        manager: manager,
+        grants: const {},
+      );
+      await showScreen(tester, const SizedBox());
+      await showScreen(tester, card);
+      expect(find.textContaining(words), findsOneWidget);
+    }
+  });
+
   testWidgets('it is read again after a transfer, a screen and a pause', (
     tester,
   ) async {

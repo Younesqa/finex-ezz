@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
 import 'services/transfer_service.dart';
+import 'session_context.dart';
 import 'transfer_store.dart';
 
-/// How many transfers the signed-in user issued today. The server counts them,
-/// so that signing out or another device changes nothing.
+/// How many transfers the signed-in user issued today; for a manager, the whole
+/// branch. The server counts them, so that signing out changes nothing.
 class TodayTransfersCard extends StatefulWidget {
   const TodayTransfersCard({super.key, this.service});
 
@@ -113,6 +114,8 @@ class _TodayTransfersCardState extends State<TodayTransfersCard> {
       Text(
         _failed
             ? 'تعذر تحميل العدد. اضغط لإعادة المحاولة.'
+            : FinExSession.isManager
+            ? 'حوالات كل موظفي فرعك اليوم، من دون المرفوضة والملغاة.'
             : 'الحوالات التي أصدرتها اليوم، من دون المرفوضة والملغاة.',
         textAlign: TextAlign.right,
         style: TextStyle(fontSize: 11, color: context.colors.muted),

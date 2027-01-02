@@ -245,8 +245,9 @@ def count_transfers_of_today(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """What the signed-in user issued since midnight in Hebron, whatever the session."""
-    return {"issued": service.count_issued_today(db, current_user.user_id)}
+    """Issued since midnight in Hebron, whatever the session: by the whole branch for its
+    manager, else by the signed-in user."""
+    return {"issued": service.count_issued_today(db, current_user)}
 
 
 @router.get("/currencies", response_model=list[TransferCurrency])

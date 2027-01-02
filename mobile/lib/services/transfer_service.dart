@@ -601,8 +601,8 @@ class TransferService {
     TransferCurrency.fromJson,
   );
 
-  /// How many the signed-in user issued today, a day in Hebron, without the
-  /// rejected and cancelled ones.
+  /// How many the signed-in user, or the branch of a manager, issued today, a
+  /// day in Hebron, without the rejected and cancelled ones.
   Future<int> issuedToday() async {
     final data = await _read(
       () => _api.get(Uri.parse('${ApiConfig.transfersEndpoint}/today')),

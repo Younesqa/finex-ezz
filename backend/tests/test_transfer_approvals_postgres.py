@@ -330,7 +330,7 @@ def test_the_migration_down_and_up(desk, engine, app_engine):  # noqa: F811
             conn.execute(text(f"DROP DATABASE {name} WITH (FORCE)"))
 
 
-def test_the_count_of_today_is_of_the_day_and_the_user(desk):
+def test_the_count_of_today_is_of_the_day(desk):
     def today(user):
         response = desk.api.get("/transfers/today", user)
         assert response.status_code == 200, response.text
@@ -345,11 +345,14 @@ def test_the_count_of_today_is_of_the_day_and_the_user(desk):
     assert today(desk.employee) == {"issued": 0}
     first, second, large = desk.issue("10.00"), desk.issue("20.00"), desk.issue("5000.00")
     desk.issue("30.00", user=desk.colleague)
-    assert (today(desk.employee), today(desk.colleague), today(desk.manager)) == (
-        {"issued": 3}, {"issued": 1}, {"issued": 0})
+    desk.issue("40.00", user=desk.manager)
+    # An employee: the own ones. A manager: the whole branch, and no other.
+    assert [today(user)["issued"] for user in (
+        desk.employee, desk.colleague, desk.manager, desk.other)] == [3, 1, 5, 0]
     assert desk.decide(large, "reject", "مبلغ خطأ").status_code == 200
     assert today(desk.employee) == {"issued": 2}
     move(first, midnight)
     assert today(desk.employee) == {"issued": 2}
     move(second, f"{midnight} - interval '1 second'")
     assert today(desk.employee) == {"issued": 1}
+    assert today(desk.manager) == {"issued": 3}
