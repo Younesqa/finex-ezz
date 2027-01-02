@@ -38,7 +38,8 @@ const _bulk = int.fromEnvironment('E2E_BULK');
 const _reason = 'خطأ في إدخال الساعات';
 const _formReason = 'راجعت سجل الدوام';
 
-/// Counts the requests, and how many ran at the same time.
+/// Counts the requests, and how many ran at the same time. Not those for the
+/// closing time, which has a card of its own on the screen.
 class _CountingClient extends http.BaseClient {
   final http.Client _inner = http.Client();
   final List<Uri> lists = [];
@@ -47,9 +48,10 @@ class _CountingClient extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (request.method == 'GET') lists.add(request.url);
     // An idle connection would keep a timer of the test clock.
     request.persistentConnection = false;
+    if (request.url.path.endsWith('/closing-time')) return _inner.send(request);
+    if (request.method == 'GET') lists.add(request.url);
     mostActive = max(mostActive, ++_active);
     try {
       return await _inner.send(request);
