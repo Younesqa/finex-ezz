@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:mobile/currency_predictions_screen.dart';
 import 'package:mobile/exchange_rates_screen.dart';
 import 'package:mobile/exchange_records_screen.dart';
 import 'package:mobile/exchange_screen.dart';
+import 'package:mobile/prediction_mark.dart';
 import 'package:mobile/services/customer_service.dart';
 import 'package:mobile/services/exchange_service.dart';
 import 'package:mobile/services/pending_operation_store.dart';
@@ -380,4 +382,61 @@ void main() {
       ),
     );
   });
+
+  for (final manager in [true, false]) {
+    testWidgets('${manager ? 'a manager' : 'an employee'} reads the rates from '
+        'right to left, with marks as predictions', (tester) async {
+      final (_, service, _) = await connect((_) => jsonReply({}));
+      FinExSession.setVerifiedSession(
+        user: 'ali',
+        branch: '1',
+        branchLabel: 'الخليل',
+        manager: manager,
+      );
+      addTearDown(() => CurrencyPredictionsStore.updateFromBackend([]));
+      await showScreen(tester, ExchangeRatesScreen(service: service));
+      CurrencyPredictionsStore.updateFromBackend([
+        for (final (pair, direction) in [
+          ('USD/ILS', 'up'),
+          ('EUR/ILS', 'down'),
+          ('JOD/ILS', 'stable'),
+        ])
+          CurrencyPrediction(pair: pair, direction: direction, days: 1),
+      ]);
+      await tester.pumpAndSettle();
+
+      double x(Finder finder) => tester.getCenter(finder).dx;
+      final marks = find.byType(PredictionMark);
+      final heading = [
+        for (final label in ['أسعار العملات', 'شراء', 'بيع', 'التوقع'])
+          x(find.text(label)),
+      ];
+      expect(heading, [...heading]..sort((a, b) => b.compareTo(a)));
+      // Every column is below its heading, with the edit button or without it.
+      expect(
+        find.byIcon(Icons.edit_outlined),
+        manager ? findsWidgets : findsNothing,
+      );
+      final row = [
+        for (final cell in [
+          find.text('USD/ILS'),
+          find.text('3.60'),
+          find.text('3.70'),
+          marks.first,
+        ])
+          x(cell),
+      ];
+      for (var i = 0; i < row.length; i++) {
+        expect(row[i], moreOrLessEquals(heading[i], epsilon: 1));
+      }
+
+      expect(
+        tester.widgetList<PredictionMark>(marks).map((mark) => mark.direction),
+        ['up', 'down', 'stable'],
+      );
+      for (final word in ['ارتفاع', 'انخفاض', 'استقرار']) {
+        expect(find.text(word), findsNothing);
+      }
+    });
+  }
 }

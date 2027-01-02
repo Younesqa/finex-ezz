@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'app_theme.dart';
 import 'exchange_rates_store.dart';
 import 'currency_predictions_screen.dart';
+import 'prediction_mark.dart';
 import 'services/exchange_service.dart';
 import 'session_context.dart';
 
@@ -32,6 +33,8 @@ class _ExchangeRatesScreenState extends State<ExchangeRatesScreen> {
     refresh();
     unawaited(CurrencyPredictionsStore.refresh());
   }
+
+  bool get canEdit => FinExSession.hasPermission('manage_exchange_rates');
 
   Map<String, ExchangeRate> get rates => options?.rates ?? const {};
 
@@ -111,7 +114,7 @@ class _ExchangeRatesScreenState extends State<ExchangeRatesScreen> {
                 )
               else
                 Text(
-                  FinExSession.hasPermission('manage_exchange_rates')
+                  canEdit
                       ? 'الأسعار مشتركة بين جميع الفروع، ويبدأ العمل بها فور حفظها.'
                       : 'يحدد المدير هذه الأسعار.',
                   style: TextStyle(color: context.colors.neutral, fontSize: 12),
@@ -133,128 +136,123 @@ class _ExchangeRatesScreenState extends State<ExchangeRatesScreen> {
               ),
               const SizedBox(height: 12),
               Card(
-                child: Column(
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            flex: 3,
-                            child: Text(
-                              'زوج العملات',
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              'شراء',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              'بيع',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              'التوقع',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                          SizedBox(width: 44),
-                        ],
-                      ),
-                    ),
-                    for (final pair in exchangeRatePairs) ...[
-                      const Divider(height: 1),
+                child: Directionality(
+                  // The pair on the right, then buying, selling and the prediction.
+                  textDirection: TextDirection.rtl,
+                  child: Column(
+                    children: [
                       Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
-                          vertical: 7,
+                          vertical: 12,
                         ),
                         child: Row(
                           children: [
-                            Expanded(
+                            const Expanded(
                               flex: 3,
                               child: Text(
-                                pair,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
+                                'أسعار العملات',
+                                style: TextStyle(fontWeight: FontWeight.bold),
                               ),
                             ),
-                            Expanded(
+                            const Expanded(
                               flex: 2,
                               child: Text(
-                                rates[pair]?.buy ?? '—',
+                                'شراء',
                                 textAlign: TextAlign.center,
+                                style: TextStyle(fontWeight: FontWeight.bold),
                               ),
                             ),
-                            Expanded(
+                            const Expanded(
                               flex: 2,
                               child: Text(
-                                rates[pair]?.sell ?? '—',
+                                'بيع',
                                 textAlign: TextAlign.center,
+                                style: TextStyle(fontWeight: FontWeight.bold),
                               ),
                             ),
-                            Expanded(
+                            const Expanded(
                               flex: 2,
-                              child:
-                                  ValueListenableBuilder<
-                                    Map<String, CurrencyPrediction>
-                                  >(
-                                    valueListenable:
-                                        CurrencyPredictionsStore.predictions,
-                                    builder: (context, _, _) {
-                                      final p = CurrencyPredictionsStore.get(
-                                        pair,
-                                        predictionDays,
-                                      );
-                                      final label = switch (p?.direction) {
-                                        'up' => 'ارتفاع',
-                                        'down' => 'انخفاض',
-                                        'stable' => 'استقرار',
-                                        _ => '—',
-                                      };
-                                      return Text(
-                                        label,
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: p?.direction == 'up'
-                                              ? context.colors.success
-                                              : p?.direction == 'down'
-                                              ? context.colors.danger
-                                              : context.colors.neutral,
-                                        ),
-                                      );
-                                    },
-                                  ),
-                            ),
-                            if (FinExSession.hasPermission(
-                              'manage_exchange_rates',
-                            ))
-                              IconButton(
-                                icon: Icon(
-                                  Icons.edit_outlined,
-                                  color: context.colors.ink,
-                                ),
-                                onPressed: () => edit(pair),
+                              child: Text(
+                                'التوقع',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontWeight: FontWeight.bold),
                               ),
+                            ),
+                            // As wide as the button of each row.
+                            if (canEdit) const SizedBox(width: 48),
                           ],
                         ),
                       ),
+                      for (final pair in exchangeRatePairs) ...[
+                        const Divider(height: 1),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                flex: 3,
+                                child: Text(
+                                  pair,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                flex: 2,
+                                child: Text(
+                                  rates[pair]?.buy ?? '—',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                              Expanded(
+                                flex: 2,
+                                child: Text(
+                                  rates[pair]?.sell ?? '—',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                              Expanded(
+                                flex: 2,
+                                child:
+                                    ValueListenableBuilder<
+                                      Map<String, CurrencyPrediction>
+                                    >(
+                                      valueListenable:
+                                          CurrencyPredictionsStore.predictions,
+                                      builder: (context, _, _) {
+                                        final p = CurrencyPredictionsStore.get(
+                                          pair,
+                                          predictionDays,
+                                        );
+                                        if (p == null) {
+                                          return const Text(
+                                            '—',
+                                            textAlign: TextAlign.center,
+                                          );
+                                        }
+                                        return PredictionMark(p.direction);
+                                      },
+                                    ),
+                              ),
+                              if (canEdit)
+                                IconButton(
+                                  icon: Icon(
+                                    Icons.edit_outlined,
+                                    color: context.colors.ink,
+                                  ),
+                                  onPressed: () => edit(pair),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
               const SizedBox(height: 22),
