@@ -213,6 +213,44 @@ def _has_session_under_review(db: Session, user_id: int) -> bool:
     ) is not None
 
 
+def _require_may_scan(db: Session, user: User, now: datetime) -> None:
+    """Not too soon after the last scan, and only in an active branch."""
+    last_scan = db.scalar(
+        select(func.max(AttendanceEvent.occurred_at)).where(
+            AttendanceEvent.user_id == user.user_id
+        )
+    )
+    if last_scan is not None and now - _as_utc(last_scan) < MIN_SCAN_INTERVAL:
+        raise AttendanceConflict("يجب مرور دقيقتين على الأقل بين عمليتي المسح.")
+
+    if not db.scalar(
+        select(Branch.is_active).where(Branch.branch_id == user.branch_id)
+    ):
+        raise AttendanceConflict("فرع الموظف غير نشط.")
+
+
+def _session_to_end(
+    db: Session, user: User, now: datetime
+) -> AttendanceRecord | None:
+    """The session that this scan checks out of, or None if it is a check-in."""
+    record = _late_check_out(db, user, now)
+    if record is None:
+        record = db.scalar(
+            select(AttendanceRecord)
+            .where(
+                AttendanceRecord.user_id == user.user_id,
+                AttendanceRecord.status == "open",
+            )
+            .with_for_update()
+        )
+    if record is not None and now - _as_utc(record.checked_in_at) > MAX_SESSION:
+        # Too long to be true: a manager has to look at it.
+        record.status = "needs_review"
+        db.flush()
+        return None
+    return record
+
+
 def scan(
     db: Session, *, user_id: int, qr_payload: str, client_request_id: UUID
 ) -> dict:
@@ -242,34 +280,8 @@ def scan(
     if not is_current(window, now):
         raise AttendanceConflict("انتهت صلاحية رمز QR. امسح الرمز المعروض حالياً.")
 
-    last_scan = db.scalar(
-        select(func.max(AttendanceEvent.occurred_at)).where(
-            AttendanceEvent.user_id == user.user_id
-        )
-    )
-    if last_scan is not None and now - _as_utc(last_scan) < MIN_SCAN_INTERVAL:
-        raise AttendanceConflict("يجب مرور دقيقتين على الأقل بين عمليتي المسح.")
-
-    if not db.scalar(
-        select(Branch.is_active).where(Branch.branch_id == user.branch_id)
-    ):
-        raise AttendanceConflict("فرع الموظف غير نشط.")
-
-    record = _late_check_out(db, user, now)
-    if record is None:
-        record = db.scalar(
-            select(AttendanceRecord)
-            .where(
-                AttendanceRecord.user_id == user.user_id,
-                AttendanceRecord.status == "open",
-            )
-            .with_for_update()
-        )
-    if record is not None and now - _as_utc(record.checked_in_at) > MAX_SESSION:
-        record.status = "needs_review"
-        db.flush()
-        record = None
-
+    _require_may_scan(db, user, now)
+    record = _session_to_end(db, user, now)
     if record is None:
         event_type = "check_in"
         record = AttendanceRecord(
@@ -623,6 +635,67 @@ def _pay(hours: Decimal, wage: Decimal) -> Decimal:
     return (hours * wage).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def _payroll_period(year: int, month: int | None) -> tuple[date, date]:
+    """The first day of the month, or of the year, and the first day after it."""
+    if month is None:
+        return date(year, 1, 1), date(year + 1, 1, 1)
+    if month == 12:
+        return date(year, 12, 1), date(year + 1, 1, 1)
+    return date(year, month, 1), date(year, month + 1, 1)
+
+
+def _empty_payroll_row(user: User, branch_id: int) -> dict:
+    """An employee before any session is counted."""
+    zero = Decimal("0.00")
+    return {
+        "user_id": user.user_id,
+        "full_name": user.full_name,
+        "is_active": user.is_active,
+        "hourly_wage_ils": user.hourly_wage_ils if user.branch_id == branch_id else None,
+        "sessions": 0, "under_review": 0, "without_wage": 0, "is_working": False,
+        "approved_hours": zero, "pending_hours": zero,
+        "approved_pay": zero, "pending_pay": zero,
+    }
+
+
+def _add_to_payroll(
+    person: dict,
+    record: AttendanceRecord,
+    wage: Decimal | None,
+    *,
+    now: datetime,
+    closes_at: time | None,
+) -> None:
+    """Count one session in the row of its employee."""
+    person["sessions"] += 1
+    if record.status == "needs_review":
+        person["under_review"] += 1
+        return
+
+    if record.approved_hours is not None:
+        person["approved_hours"] += record.approved_hours
+        if record.pay_amount is None:
+            person["without_wage"] += 1
+        else:
+            person["approved_pay"] += record.pay_amount
+        return
+
+    hours = record.actual_hours
+    if record.status == "open":
+        person["is_working"] = True
+        # It may be past the closing time if another request held it until now.
+        end = _closing_after(record.checked_in_at, closes_at)
+        until = min(now, end) if end else now
+        hours = max(_hours_between(record.checked_in_at, until), Decimal("0.00"))
+    elif hours is None:
+        hours = _hours_between(record.checked_in_at, record.checked_out_at)
+    person["pending_hours"] += hours
+    if not wage:
+        person["without_wage"] += 1
+    else:
+        person["pending_pay"] += _pay(hours, wage)
+
+
 def payroll(db: Session, *, actor: User, year: int, month: int | None) -> dict:
     """What the hours in the manager's branch cost in a month or a year, until now.
 
@@ -633,72 +706,36 @@ def payroll(db: Session, *, actor: User, year: int, month: int | None) -> dict:
     if _settle(db, AttendanceRecord.branch_id == branch_id):
         db.commit()
     now = server_now()
-    first = date(year, month or 1, 1)
-    last = date(year + (month in (None, 12)), 1 if month in (None, 12) else month + 1, 1)
+    first_day, day_after = _payroll_period(year, month)
+    sessions_of_the_period = and_(
+        AttendanceRecord.branch_id == branch_id,
+        AttendanceRecord.checked_in_at >= _local_midnight(first_day),
+        AttendanceRecord.checked_in_at < _local_midnight(day_after),
+    )
     closes_at = closing_time(db, branch_id)
 
-    zero = Decimal("0.00")
+    # The employees of the branch, and others who worked in it then.
     people = {
-        user.user_id: {
-            "user_id": user.user_id,
-            "full_name": user.full_name,
-            "is_active": user.is_active,
-            "hourly_wage_ils": user.hourly_wage_ils if user.branch_id == branch_id else None,
-            "sessions": 0, "under_review": 0, "without_wage": 0, "is_working": False,
-            "approved_hours": zero, "pending_hours": zero,
-            "approved_pay": zero, "pending_pay": zero,
-        }
+        user.user_id: _empty_payroll_row(user, branch_id)
         for user in db.scalars(
             select(User).where(
                 or_(
                     and_(User.branch_id == branch_id, User.role == "employee",
                          User.is_active),
                     User.user_id.in_(
-                        select(AttendanceRecord.user_id).where(
-                            AttendanceRecord.branch_id == branch_id,
-                            AttendanceRecord.checked_in_at >= _local_midnight(first),
-                            AttendanceRecord.checked_in_at < _local_midnight(last),
-                        )
+                        select(AttendanceRecord.user_id).where(sessions_of_the_period)
                     ),
                 )
             ).order_by(User.full_name, User.user_id)
         )
     }
     for record, _, wage in db.execute(
-        _record_query().where(
-            AttendanceRecord.branch_id == branch_id,
-            AttendanceRecord.checked_in_at >= _local_midnight(first),
-            AttendanceRecord.checked_in_at < _local_midnight(last),
-        )
+        _record_query().where(sessions_of_the_period)
     ):
         person = people.get(record.user_id)
         if person is None:  # Scanned for the first time just now.
             continue
-        person["sessions"] += 1
-        if record.status == "needs_review":
-            person["under_review"] += 1
-            continue
-        if record.approved_hours is not None:
-            person["approved_hours"] += record.approved_hours
-            if record.pay_amount is None:
-                person["without_wage"] += 1
-            else:
-                person["approved_pay"] += record.pay_amount
-            continue
-        hours = record.actual_hours
-        if record.status == "open":
-            person["is_working"] = True
-            # Skipped above if another request held it.
-            end = _closing_after(record.checked_in_at, closes_at)
-            until = min(now, end) if end else now
-            hours = max(_hours_between(record.checked_in_at, until), zero)
-        elif hours is None:
-            hours = _hours_between(record.checked_in_at, record.checked_out_at)
-        person["pending_hours"] += hours
-        if not wage:
-            person["without_wage"] += 1
-        else:
-            person["pending_pay"] += _pay(hours, wage)
+        _add_to_payroll(person, record, wage, now=now, closes_at=closes_at)
     employees = [
         {**person, "total_pay": person["approved_pay"] + person["pending_pay"]}
         for person in people.values()
@@ -709,7 +746,7 @@ def payroll(db: Session, *, actor: User, year: int, month: int | None) -> dict:
         "closes_at": closes_at,
         "employees": employees,
         **{
-            key: sum((person[key] for person in employees), zero)
+            key: sum((person[key] for person in employees), Decimal("0.00"))
             for key in ("approved_hours", "pending_hours", "approved_pay", "pending_pay",
                         "total_pay")
         },

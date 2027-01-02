@@ -164,6 +164,39 @@ void main() {
     expect(find.text(_managerHint), findsOneWidget);
   });
 
+  testWidgets('the forgot-password dialog asks again after a failure', (
+    tester,
+  ) async {
+    final authService = _FakeAuthService(error: Exception('no connection'));
+    await tester.pumpWidget(
+      MaterialApp(home: LoginScreen(authService: authService)),
+    );
+    await tester.tap(find.text('نسيت كلمة المرور؟'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('إرسال الطلب'));
+    await tester.pump();
+    expect(find.text('يرجى إدخال اسم المستخدم.'), findsOneWidget);
+    expect(authService.resetUsername, isNull);
+
+    final name = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(name, ' employee1 ');
+    await tester.tap(find.text('إرسال الطلب'));
+    await tester.pump();
+    await tester.pump();
+    expect(authService.resetUsername, 'employee1');
+    expect(find.textContaining('تعذر إرسال الطلب'), findsOneWidget);
+    expect(find.text('يرجى إدخال اسم المستخدم.'), findsNothing);
+    expect(name, findsOneWidget);
+    expect(find.text('إرسال الطلب'), findsOneWidget);
+
+    await tester.tap(find.text('إغلاق'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
   testWidgets('the forgot-password dialog tells managers whom to contact, on a '
       'low screen with the keyboard open', (tester) async {
     tester.view
@@ -212,6 +245,7 @@ class _FakeAuthService extends AuthService {
   @override
   Future<void> requestPasswordReset({required String username}) async {
     resetUsername = username;
+    if (error != null) throw error!;
   }
 }
 

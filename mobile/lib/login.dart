@@ -15,10 +15,10 @@ import 'services/api_errors.dart';
 Map<String, bool> _permissionGrants(Map<String, dynamic> profile) =>
     Map<String, bool>.fromEntries(
       profile.entries
-          .where(
-            (entry) => entry.key.startsWith('can_') && entry.value is bool,
-          )
-          .map((entry) => MapEntry(entry.key.substring(4), entry.value as bool)),
+          .where((entry) => entry.key.startsWith('can_') && entry.value is bool)
+          .map(
+            (entry) => MapEntry(entry.key.substring(4), entry.value as bool),
+          ),
     );
 
 class LoginScreen extends StatefulWidget {
@@ -33,7 +33,6 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-
   final _formKey = GlobalKey<FormState>();
   final _username = TextEditingController();
   final _password = TextEditingController();
@@ -114,7 +113,6 @@ class _LoginScreenState extends State<LoginScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-
   }
 
   String _loginErrorMessage(Exception error) {
@@ -140,113 +138,13 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _forgotPassword() {
-    final requestName = TextEditingController(text: _username.text.trim());
-    var sending = false;
-    var submitted = false;
-    String? error;
-
     showDialog<void>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          // The keyboard leaves little room on a small phone.
-          scrollable: true,
-          title: const Text(
-            'استعادة كلمة المرور',
-            textDirection: TextDirection.rtl,
-          ),
-          content: Directionality(
-            textDirection: TextDirection.rtl,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'أرسل طلباً إلى مدير فرعك لإعادة تعيين كلمة المرور.',
-                ),
-                const SizedBox(height: 8),
-                // Shown to everyone, so that it tells nothing about an account.
-                Text(
-                  'إذا كنت مدير فرع، فتواصل مع مالك النظام.',
-                  style: TextStyle(color: context.colors.muted),
-                ),
-                if (!submitted) ...[
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: requestName,
-                    enabled: !sending,
-                    decoration: const InputDecoration(
-                      labelText: 'اسم المستخدم',
-                      prefixIcon: Icon(Icons.person_outline),
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ],
-                if (error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(error!, style: TextStyle(color: context.colors.danger)),
-                ],
-                if (submitted) ...[
-                  const SizedBox(height: 12),
-                  const Text(
-                    'إذا كان الحساب موجوداً ونشطاً، فسيصل الطلب إلى مدير الفرع. لن نكشف حالة الحساب هنا.',
-                  ),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: sending
-                  ? null
-                  : () => Navigator.of(dialogContext).pop(),
-              child: const Text('إغلاق'),
-            ),
-            if (!submitted)
-              FilledButton(
-                onPressed: sending
-                    ? null
-                    : () async {
-                        final username = requestName.text.trim();
-                        if (username.isEmpty) {
-                          setDialogState(
-                            () => error = 'يرجى إدخال اسم المستخدم.',
-                          );
-                          return;
-                        }
-                        setDialogState(() {
-                          sending = true;
-                          error = null;
-                        });
-                        try {
-                          await _authService.requestPasswordReset(
-                            username: username,
-                          );
-                          if (!context.mounted) return;
-                          setDialogState(() => submitted = true);
-                        } on Exception {
-                          if (!context.mounted) return;
-                          setDialogState(
-                            () => error = 'تعذر إرسال الطلب حالياً. حاول مرة أخرى لاحقاً.',
-                          );
-                        } finally {
-                          if (context.mounted) {
-                            setDialogState(() => sending = false);
-                          }
-                        }
-                      },
-                child: sending
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Text('إرسال الطلب'),
-              ),
-          ],
-        ),
+      builder: (_) => _ForgotPasswordDialog(
+        authService: _authService,
+        username: _username.text.trim(),
       ),
-    ).whenComplete(requestName.dispose);
+    );
   }
 
   @override
@@ -262,49 +160,7 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(
-                    Icons.currency_exchange_rounded,
-                    color: AppColors.gold,
-                    size: 66,
-                  ),
-                  const SizedBox(height: 10),
-                  RichText(
-                    text: const TextSpan(
-                      style: TextStyle(
-                        fontSize: 44,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 1,
-                      ),
-                      children: [
-                        TextSpan(
-                          text: 'Fin',
-                          style: TextStyle(color: Colors.white),
-                        ),
-                        TextSpan(
-                          text: 'Ex',
-                          style: TextStyle(color: AppColors.gold),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Text(
-                    'Mobile App',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 19,
-                      letterSpacing: 2,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'تطبيق إدارة شركة صرافة',
-                    textDirection: TextDirection.rtl,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
+                  ..._logo(),
                   const SizedBox(height: 42),
                   _field(
                     controller: _username,
@@ -328,72 +184,9 @@ class _LoginScreenState extends State<LoginScreen> {
                     onSubmitted: (_) => _login(),
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Checkbox(
-                            value: _rememberMe,
-                            activeColor: AppColors.gold,
-                            checkColor: AppColors.onGold,
-                            side: const BorderSide(color: Colors.white),
-                            onChanged: _busy
-                                ? null
-                                : (v) =>
-                                      setState(() => _rememberMe = v ?? false),
-                          ),
-                          const Text(
-                            'تذكرني',
-                            style: TextStyle(color: Colors.white),
-                          ),
-                        ],
-                      ),
-                      TextButton(
-                        onPressed: _busy ? null : _forgotPassword,
-                        child: const Text(
-                          'نسيت كلمة المرور؟',
-                          style: TextStyle(
-                            color: Colors.white,
-                            decoration: TextDecoration.underline,
-                            decorationColor: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                  _optionsRow(),
                   const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 52,
-                    child: ElevatedButton(
-                      onPressed: _busy ? null : _login,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.gold,
-                        foregroundColor: Colors.black,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                      ),
-                      child: _busy
-                          ? const SizedBox(
-                              width: 23,
-                              height: 23,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.5,
-                                color: AppColors.onGold,
-                              ),
-                            )
-                          : const Text(
-                              'تسجيل الدخول',
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                    ),
-                  ),
+                  _loginButton(),
                   const SizedBox(height: 20),
                   const Text(
                     'حسابات الموظفين تُنشأ بواسطة مدير الفرع',
@@ -409,6 +202,109 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
+
+  /// The sign and the name of the app.
+  List<Widget> _logo() => [
+    const Icon(
+      Icons.currency_exchange_rounded,
+      color: AppColors.gold,
+      size: 66,
+    ),
+    const SizedBox(height: 10),
+    RichText(
+      text: const TextSpan(
+        style: TextStyle(
+          fontSize: 44,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 1,
+        ),
+        children: [
+          TextSpan(
+            text: 'Fin',
+            style: TextStyle(color: Colors.white),
+          ),
+          TextSpan(
+            text: 'Ex',
+            style: TextStyle(color: AppColors.gold),
+          ),
+        ],
+      ),
+    ),
+    const Text(
+      'Mobile App',
+      style: TextStyle(color: Colors.white, fontSize: 19, letterSpacing: 2),
+    ),
+    const SizedBox(height: 12),
+    const Text(
+      'تطبيق إدارة شركة صرافة',
+      textDirection: TextDirection.rtl,
+      style: TextStyle(
+        color: Colors.white,
+        fontSize: 16,
+        fontWeight: FontWeight.bold,
+      ),
+    ),
+  ];
+
+  /// To stay signed in, or to ask for a new password.
+  Widget _optionsRow() => Row(
+    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    children: [
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Checkbox(
+            value: _rememberMe,
+            activeColor: AppColors.gold,
+            checkColor: AppColors.onGold,
+            side: const BorderSide(color: Colors.white),
+            onChanged: _busy
+                ? null
+                : (v) => setState(() => _rememberMe = v ?? false),
+          ),
+          const Text('تذكرني', style: TextStyle(color: Colors.white)),
+        ],
+      ),
+      TextButton(
+        onPressed: _busy ? null : _forgotPassword,
+        child: const Text(
+          'نسيت كلمة المرور؟',
+          style: TextStyle(
+            color: Colors.white,
+            decoration: TextDecoration.underline,
+            decorationColor: Colors.white,
+          ),
+        ),
+      ),
+    ],
+  );
+
+  /// Shows a circle while the server answers.
+  Widget _loginButton() => SizedBox(
+    width: double.infinity,
+    height: 52,
+    child: ElevatedButton(
+      onPressed: _busy ? null : _login,
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppColors.gold,
+        foregroundColor: Colors.black,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+      ),
+      child: _busy
+          ? const SizedBox(
+              width: 23,
+              height: 23,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.5,
+                color: AppColors.onGold,
+              ),
+            )
+          : const Text(
+              'تسجيل الدخول',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+            ),
+    ),
+  );
 
   Widget _field({
     required TextEditingController controller,
@@ -470,4 +366,116 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
+}
+
+/// Sends a request for a new password to the manager of the branch.
+class _ForgotPasswordDialog extends StatefulWidget {
+  const _ForgotPasswordDialog({
+    required this.authService,
+    required this.username,
+  });
+
+  final AuthService authService;
+
+  /// What was typed on the login screen.
+  final String username;
+
+  @override
+  State<_ForgotPasswordDialog> createState() => _ForgotPasswordDialogState();
+}
+
+class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
+  late final _name = TextEditingController(text: widget.username);
+  bool _sending = false;
+  bool _submitted = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final username = _name.text.trim();
+    if (username.isEmpty) {
+      setState(() => _error = 'يرجى إدخال اسم المستخدم.');
+      return;
+    }
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      await widget.authService.requestPasswordReset(username: username);
+      if (mounted) setState(() => _submitted = true);
+    } on Exception {
+      if (!mounted) return;
+      setState(() => _error = 'تعذر إرسال الطلب حالياً. حاول مرة أخرى لاحقاً.');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    // The keyboard leaves little room on a small phone.
+    scrollable: true,
+    title: const Text('استعادة كلمة المرور', textDirection: TextDirection.rtl),
+    content: Directionality(
+      textDirection: TextDirection.rtl,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('أرسل طلباً إلى مدير فرعك لإعادة تعيين كلمة المرور.'),
+          const SizedBox(height: 8),
+          // Shown to everyone, so that it tells nothing about an account.
+          Text(
+            'إذا كنت مدير فرع، فتواصل مع مالك النظام.',
+            style: TextStyle(color: context.colors.muted),
+          ),
+          if (!_submitted) ...[
+            const SizedBox(height: 16),
+            TextField(
+              controller: _name,
+              enabled: !_sending,
+              decoration: const InputDecoration(
+                labelText: 'اسم المستخدم',
+                prefixIcon: Icon(Icons.person_outline),
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(_error!, style: TextStyle(color: context.colors.danger)),
+          ],
+          if (_submitted) ...[
+            const SizedBox(height: 12),
+            const Text(
+              'إذا كان الحساب موجوداً ونشطاً، فسيصل الطلب إلى مدير الفرع. لن نكشف حالة الحساب هنا.',
+            ),
+          ],
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _sending ? null : () => Navigator.of(context).pop(),
+        child: const Text('إغلاق'),
+      ),
+      if (!_submitted)
+        FilledButton(
+          onPressed: _sending ? null : _send,
+          child: _sending
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('إرسال الطلب'),
+        ),
+    ],
+  );
 }

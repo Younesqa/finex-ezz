@@ -128,8 +128,9 @@ class _SystemSettingsScreenState extends State<SystemSettingsScreen> {
     });
   }
 
-  void _say(String message) => ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(message)));
+  void _say(String message) =>
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) {
@@ -279,155 +280,10 @@ class _SystemSettingsScreenState extends State<SystemSettingsScreen> {
   );
 
   List<Widget> _sections(SystemSettings saved) => [
-    _section(
-      Icons.business_outlined,
-      'معلومات الشركة',
-      'الاسم والشعار والعنوان ووسائل الاتصال',
-      [
-        _text(
-          'company_name_ar',
-          'اسم الشركة بالعربي *',
-          maxLength: 150,
-          // Nobody has to enter it in order to change something else.
-          check: (value) => value.isEmpty && saved.receipt.nameAr != null
-              ? 'اسم الشركة مطلوب'
-              : null,
-        ),
-        _text('company_name_en', 'اسم الشركة بالإنجليزي', maxLength: 150),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: PhoneNumberField(
-            controller: _texts['company_phone']!,
-            required: false,
-            allowLandline: true,
-            decoration: _decoration('رقم هاتف الشركة (محمول أو أرضي)'),
-          ),
-        ),
-        _text('company_address', 'عنوان الشركة'),
-        _text(
-          'company_email',
-          'البريد الإلكتروني',
-          maxLength: 254,
-          type: TextInputType.emailAddress,
-          check: (value) =>
-              value.isEmpty ||
-                  RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(value)
-              ? null
-              : 'البريد الإلكتروني غير صالح',
-        ),
-        if (_logo != null)
-          Image.memory(
-            _logo!,
-            height: 80,
-            errorBuilder: (_, _, _) => const Text('تعذر عرض الشعار'),
-          ),
-        Wrap(
-          spacing: 8,
-          children: [
-            OutlinedButton.icon(
-              onPressed: _busy ? null : _pickLogo,
-              icon: const Icon(Icons.add_photo_alternate_outlined),
-              label: Text(_logo == null ? 'اختيار شعار' : 'تغيير الشعار'),
-            ),
-            if (_logo != null)
-              TextButton(
-                onPressed: _busy ? null : () => setState(() => _logo = null),
-                child: const Text('إزالة الشعار'),
-              ),
-          ],
-        ),
-      ],
-    ),
-    _section(
-      Icons.receipt_long_outlined,
-      'إعدادات السندات والطباعة',
-      'ما يظهر على سندات الصرافة والحوالات',
-      [
-        SwitchListTile(
-          title: const Text('إظهار شعار الشركة على السندات'),
-          value: _showLogo,
-          onChanged: _busy ? null : (on) => setState(() => _showLogo = on),
-        ),
-        SwitchListTile(
-          title: const Text('إظهار عنوان الشركة'),
-          value: _showAddress,
-          onChanged: _busy ? null : (on) => setState(() => _showAddress = on),
-        ),
-        const SizedBox(height: 8),
-        _text('receipt_footer', 'نص أسفل السند'),
-        DropdownButtonFormField<String>(
-          // A new one after loading or saving.
-          key: ValueKey(saved),
-          initialValue: _paper,
-          decoration: _decoration('حجم الورق المقترح عند الطباعة'),
-          items: const [
-            DropdownMenuItem(value: 'A4', child: Text('A4')),
-            DropdownMenuItem(value: '80mm', child: Text('طابعة حرارية 80mm')),
-          ],
-          onChanged: _busy ? null : (value) => _paper = value!,
-        ),
-      ],
-    ),
-    _section(
-      Icons.swap_horiz_outlined,
-      'حدود الحوالات والصرافة',
-      'بالدولار أو ما يعادله، لجميع الفروع',
-      [
-        _amount(
-          'transfer_max_usd',
-          'الحد الأعلى للحوالة (USD)',
-          'تُرفض الحوالة الأعلى منه حتى من المدير. اتركه فارغاً لعدم وضع حد.',
-          optional: true,
-        ),
-        _amount(
-          'transfer_approval_threshold_usd',
-          'موافقة المدير على الحوالة ابتداءً من (USD)',
-          'حوالة الموظف بهذه القيمة أو أكثر تنتظر موافقة مدير الفرع.',
-        ),
-        _amount(
-          'exchange_approval_threshold_usd',
-          'موافقة المدير على الصرافة ابتداءً من (USD)',
-          'صرافة الموظف بهذه القيمة أو أكثر تنتظر موافقة مدير الفرع.',
-        ),
-        _amount(
-          'customer_identification_threshold_usd',
-          'إلزام اختيار زبون مسجل ابتداءً من (USD)',
-          'تأكد أن القيمة توافق التعليمات الرسمية للتعرف على الزبائن.',
-        ),
-        if (FinExSession.isManager)
-          ListTile(
-            leading: const Icon(Icons.percent),
-            title: const Text('عمولة الحوالات'),
-            subtitle: const Text('تُحدد لكل فرع في شاشتها'),
-            trailing: const Icon(Icons.chevron_left),
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => const TransferFeesScreen(),
-              ),
-            ),
-          ),
-      ],
-    ),
-    _section(
-      Icons.shield_outlined,
-      'سياسة الأمان',
-      'للعرض فقط: يفرضها الخادم ولا تُخفف من التطبيق',
-      [
-        ListTile(
-          title: const Text('الحد الأدنى لطول كلمة المرور'),
-          trailing: Text('${saved.passwordMinLength} حرفاً'),
-        ),
-        ListTile(
-          title: const Text('تجديد رمز الدخول تلقائياً كل'),
-          trailing: Text('${saved.accessTokenMinutes} دقيقة'),
-        ),
-        const ListTile(
-          title: Text('تغيير كلمة المرور الأولية'),
-          trailing: Text('إلزامي'),
-        ),
-      ],
-    ),
+    _companySection(saved),
+    _receiptSection(saved),
+    _limitsSection(),
+    _securitySection(saved),
     if (saved.updatedBy != null && saved.updatedAt != null)
       Padding(
         padding: const EdgeInsets.only(bottom: 12),
@@ -438,18 +294,176 @@ class _SystemSettingsScreenState extends State<SystemSettingsScreen> {
           style: TextStyle(color: context.colors.muted),
         ),
       ),
-    FilledButton.icon(
-      key: const ValueKey('save-settings'),
-      onPressed: _busy ? null : _save,
-      icon: const Icon(Icons.save_outlined),
-      label: const Text('حفظ الإعدادات'),
-      style: FilledButton.styleFrom(
-        backgroundColor: AppColors.gold,
-        foregroundColor: AppColors.onGold,
-        minimumSize: const Size.fromHeight(52),
-      ),
-    ),
+    _saveButton(),
   ];
+
+  /// The name, the logo and how to reach the company.
+  Widget _companySection(SystemSettings saved) => _section(
+    Icons.business_outlined,
+    'معلومات الشركة',
+    'الاسم والشعار والعنوان ووسائل الاتصال',
+    [
+      _text(
+        'company_name_ar',
+        'اسم الشركة بالعربي *',
+        maxLength: 150,
+        // Nobody has to enter it in order to change something else.
+        check: (value) => value.isEmpty && saved.receipt.nameAr != null
+            ? 'اسم الشركة مطلوب'
+            : null,
+      ),
+      _text('company_name_en', 'اسم الشركة بالإنجليزي', maxLength: 150),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: PhoneNumberField(
+          controller: _texts['company_phone']!,
+          required: false,
+          allowLandline: true,
+          decoration: _decoration('رقم هاتف الشركة (محمول أو أرضي)'),
+        ),
+      ),
+      _text('company_address', 'عنوان الشركة'),
+      _text(
+        'company_email',
+        'البريد الإلكتروني',
+        maxLength: 254,
+        type: TextInputType.emailAddress,
+        check: (value) =>
+            value.isEmpty ||
+                RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(value)
+            ? null
+            : 'البريد الإلكتروني غير صالح',
+      ),
+      if (_logo != null)
+        Image.memory(
+          _logo!,
+          height: 80,
+          errorBuilder: (_, _, _) => const Text('تعذر عرض الشعار'),
+        ),
+      Wrap(
+        spacing: 8,
+        children: [
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _pickLogo,
+            icon: const Icon(Icons.add_photo_alternate_outlined),
+            label: Text(_logo == null ? 'اختيار شعار' : 'تغيير الشعار'),
+          ),
+          if (_logo != null)
+            TextButton(
+              onPressed: _busy ? null : () => setState(() => _logo = null),
+              child: const Text('إزالة الشعار'),
+            ),
+        ],
+      ),
+    ],
+  );
+
+  /// What the receipts show, and their paper.
+  Widget _receiptSection(SystemSettings saved) => _section(
+    Icons.receipt_long_outlined,
+    'إعدادات السندات والطباعة',
+    'ما يظهر على سندات الصرافة والحوالات',
+    [
+      SwitchListTile(
+        title: const Text('إظهار شعار الشركة على السندات'),
+        value: _showLogo,
+        onChanged: _busy ? null : (on) => setState(() => _showLogo = on),
+      ),
+      SwitchListTile(
+        title: const Text('إظهار عنوان الشركة'),
+        value: _showAddress,
+        onChanged: _busy ? null : (on) => setState(() => _showAddress = on),
+      ),
+      const SizedBox(height: 8),
+      _text('receipt_footer', 'نص أسفل السند'),
+      DropdownButtonFormField<String>(
+        // A new one after loading or saving.
+        key: ValueKey(saved),
+        initialValue: _paper,
+        decoration: _decoration('حجم الورق المقترح عند الطباعة'),
+        items: const [
+          DropdownMenuItem(value: 'A4', child: Text('A4')),
+          DropdownMenuItem(value: '80mm', child: Text('طابعة حرارية 80mm')),
+        ],
+        onChanged: _busy ? null : (value) => _paper = value!,
+      ),
+    ],
+  );
+
+  /// From which amounts a manager or a registered customer is needed.
+  Widget _limitsSection() => _section(
+    Icons.swap_horiz_outlined,
+    'حدود الحوالات والصرافة',
+    'بالدولار أو ما يعادله، لجميع الفروع',
+    [
+      _amount(
+        'transfer_max_usd',
+        'الحد الأعلى للحوالة (USD)',
+        'تُرفض الحوالة الأعلى منه حتى من المدير. اتركه فارغاً لعدم وضع حد.',
+        optional: true,
+      ),
+      _amount(
+        'transfer_approval_threshold_usd',
+        'موافقة المدير على الحوالة ابتداءً من (USD)',
+        'حوالة الموظف بهذه القيمة أو أكثر تنتظر موافقة مدير الفرع.',
+      ),
+      _amount(
+        'exchange_approval_threshold_usd',
+        'موافقة المدير على الصرافة ابتداءً من (USD)',
+        'صرافة الموظف بهذه القيمة أو أكثر تنتظر موافقة مدير الفرع.',
+      ),
+      _amount(
+        'customer_identification_threshold_usd',
+        'إلزام اختيار زبون مسجل ابتداءً من (USD)',
+        'تأكد أن القيمة توافق التعليمات الرسمية للتعرف على الزبائن.',
+      ),
+      if (FinExSession.isManager)
+        ListTile(
+          leading: const Icon(Icons.percent),
+          title: const Text('عمولة الحوالات'),
+          subtitle: const Text('تُحدد لكل فرع في شاشتها'),
+          trailing: const Icon(Icons.chevron_left),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => const TransferFeesScreen()),
+          ),
+        ),
+    ],
+  );
+
+  /// Only shown: the server decides these.
+  Widget _securitySection(SystemSettings saved) => _section(
+    Icons.shield_outlined,
+    'سياسة الأمان',
+    'للعرض فقط: يفرضها الخادم ولا تُخفف من التطبيق',
+    [
+      ListTile(
+        title: const Text('الحد الأدنى لطول كلمة المرور'),
+        trailing: Text('${saved.passwordMinLength} حرفاً'),
+      ),
+      ListTile(
+        title: const Text('تجديد رمز الدخول تلقائياً كل'),
+        trailing: Text('${saved.accessTokenMinutes} دقيقة'),
+      ),
+      const ListTile(
+        title: Text('تغيير كلمة المرور الأولية'),
+        trailing: Text('إلزامي'),
+      ),
+    ],
+  );
+
+  /// Saves all sections together.
+  Widget _saveButton() => FilledButton.icon(
+    key: const ValueKey('save-settings'),
+    onPressed: _busy ? null : _save,
+    icon: const Icon(Icons.save_outlined),
+    label: const Text('حفظ الإعدادات'),
+    style: FilledButton.styleFrom(
+      backgroundColor: AppColors.gold,
+      foregroundColor: AppColors.onGold,
+      minimumSize: const Size.fromHeight(52),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => Directionality(

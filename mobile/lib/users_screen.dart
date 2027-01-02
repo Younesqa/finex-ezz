@@ -800,153 +800,157 @@ class _UsersScreenState extends State<UsersScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-              _field('الاسم الكامل بالعربي *', _arabic, maxLength: 150),
-              _field(
-                'الاسم الكامل بالإنجليزي (اختياري)',
-                _english,
-                maxLength: 150,
-              ),
-              _field(
-                'رقم الهوية الفلسطينية (9 أرقام إنجليزية) *',
-                _identity,
-                keyboardType: TextInputType.number,
-                formatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'[0-9]')),
-                  LengthLimitingTextInputFormatter(9),
-                ],
-              ),
-              OutlinedButton.icon(
-                onPressed: _saving || _extracting ? null : _selectIdentityImage,
-                icon: const Icon(Icons.add_a_photo_outlined),
-                label: Text(
-                  _identityImage != null
-                      ? 'الصورة المختارة: ${_identityImage!.name}'
-                      : _editing?.hasIdImage == true
-                      ? 'تغيير صورة الهوية (اختياري)'
-                      : 'تصوير / إرفاق صورة الهوية *',
-                ),
-              ),
-              if (_editing == null) ...[
-                if (_identityImage != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Image.file(
-                      File(_identityImage!.path),
-                      height: 190,
-                      fit: BoxFit.contain,
-                    ),
-                  ),
-                DocumentExtractionButton(
-                  extracting: _extracting,
-                  onPressed: _saving ? null : _extractDocument,
-                ),
-              ],
-              const SizedBox(height: 12),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: PhoneNumberField(
-                  controller: _phone,
-                  textAlign: TextAlign.right,
-                  decoration: InputDecoration(
-                    labelText: 'رقم الجوال *',
-                    filled: true,
-                    fillColor: context.colors.field,
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-              _field('مكان السكن والعنوان *', _address, maxLength: 1000),
+              ..._personalSection(),
               _branchDropdown(branches),
               const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _role,
-                decoration: const InputDecoration(
-                  labelText: 'الدور الوظيفي',
-                  border: OutlineInputBorder(),
-                ),
-                items: const [
-                  DropdownMenuItem(value: 'employee', child: Text('موظف')),
-                  DropdownMenuItem(value: 'manager', child: Text('مدير')),
-                ],
-                onChanged: _saving || !FinExSession.isManager ? null : _setRole,
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('الحساب نشط'),
-                value: _active,
-                onChanged: _saving
-                    ? null
-                    : (value) => setState(() => _active = value),
-              ),
-              _field(
-                'اسم المستخدم (إنجليزي) *',
-                _username,
-                maxLength: 100,
-                formatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9._-]')),
-                ],
-              ),
-              if (_editing == null)
-                _field(
-                  'كلمة المرور الأولية (12 خانة على الأقل) *',
-                  _password,
-                  maxLength: 128,
-                  obscure: !_showPassword,
-                )
-              else if (FinExSession.isManager)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: () => _resetPassword(_editing!),
-                    icon: const Icon(Icons.password),
-                    label: const Text('إعادة تعيين كلمة المرور'),
-                  ),
-                ),
-              _field(
-                'أجر الساعة بالشيكل (ILS) *',
-                _hourlyWage,
-                enabled: _editing == null || _canEditHourlyWage,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                formatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                ],
-              ),
+              ..._accountSection(),
               _permissionList(),
               const SizedBox(height: 12),
-              ElevatedButton.icon(
-                onPressed: _saving || _extracting ? null : _save,
-                icon: _saving
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Icon(
-                        _editing == null ? Icons.person_add_alt_1 : Icons.save,
-                      ),
-                label: Text(
-                  _editing == null ? 'إنشاء حساب الموظف' : 'حفظ التعديلات',
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.gold,
-                  foregroundColor: AppColors.onGold,
-                  minimumSize: const Size.fromHeight(50),
-                ),
-              ),
-              TextButton(
-                onPressed: _saving ? null : _clearForm,
-                child: Text(
-                  _editing == null ? 'العودة إلى القائمة' : 'إلغاء التعديل',
-                ),
-              ),
+              ..._formButtons(),
             ],
           ),
         ),
       ),
     );
   }
+
+  /// The picture of the identity card. A new employee's data can be read from it.
+  List<Widget> _identityImageSection() => [
+    OutlinedButton.icon(
+      onPressed: _saving || _extracting ? null : _selectIdentityImage,
+      icon: const Icon(Icons.add_a_photo_outlined),
+      label: Text(
+        _identityImage != null
+            ? 'الصورة المختارة: ${_identityImage!.name}'
+            : _editing?.hasIdImage == true
+            ? 'تغيير صورة الهوية (اختياري)'
+            : 'تصوير / إرفاق صورة الهوية *',
+      ),
+    ),
+    if (_editing == null) ...[
+      if (_identityImage != null)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Image.file(
+            File(_identityImage!.path),
+            height: 190,
+            fit: BoxFit.contain,
+          ),
+        ),
+      DocumentExtractionButton(
+        extracting: _extracting,
+        onPressed: _saving ? null : _extractDocument,
+      ),
+    ],
+  ];
+
+  /// The name, the identity card, the phone and the address.
+  List<Widget> _personalSection() => [
+    _field('الاسم الكامل بالعربي *', _arabic, maxLength: 150),
+    _field('الاسم الكامل بالإنجليزي (اختياري)', _english, maxLength: 150),
+    _field(
+      'رقم الهوية الفلسطينية (9 أرقام إنجليزية) *',
+      _identity,
+      keyboardType: TextInputType.number,
+      formatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'[0-9]')),
+        LengthLimitingTextInputFormatter(9),
+      ],
+    ),
+    ..._identityImageSection(),
+    const SizedBox(height: 12),
+    Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: PhoneNumberField(
+        controller: _phone,
+        textAlign: TextAlign.right,
+        decoration: InputDecoration(
+          labelText: 'رقم الجوال *',
+          filled: true,
+          fillColor: context.colors.field,
+          border: OutlineInputBorder(),
+        ),
+      ),
+    ),
+    _field('مكان السكن والعنوان *', _address, maxLength: 1000),
+  ];
+
+  /// The role, the sign-in and the wage.
+  List<Widget> _accountSection() => [
+    DropdownButtonFormField<String>(
+      initialValue: _role,
+      decoration: const InputDecoration(
+        labelText: 'الدور الوظيفي',
+        border: OutlineInputBorder(),
+      ),
+      items: const [
+        DropdownMenuItem(value: 'employee', child: Text('موظف')),
+        DropdownMenuItem(value: 'manager', child: Text('مدير')),
+      ],
+      onChanged: _saving || !FinExSession.isManager ? null : _setRole,
+    ),
+    SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('الحساب نشط'),
+      value: _active,
+      onChanged: _saving ? null : (value) => setState(() => _active = value),
+    ),
+    _field(
+      'اسم المستخدم (إنجليزي) *',
+      _username,
+      maxLength: 100,
+      formatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9._-]')),
+      ],
+    ),
+    if (_editing == null)
+      _field(
+        'كلمة المرور الأولية (12 خانة على الأقل) *',
+        _password,
+        maxLength: 128,
+        obscure: !_showPassword,
+      )
+    else if (FinExSession.isManager)
+      Align(
+        alignment: Alignment.centerRight,
+        child: TextButton.icon(
+          onPressed: () => _resetPassword(_editing!),
+          icon: const Icon(Icons.password),
+          label: const Text('إعادة تعيين كلمة المرور'),
+        ),
+      ),
+    _field(
+      'أجر الساعة بالشيكل (ILS) *',
+      _hourlyWage,
+      enabled: _editing == null || _canEditHourlyWage,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      formatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+    ),
+  ];
+
+  /// Save, or go back without saving.
+  List<Widget> _formButtons() => [
+    ElevatedButton.icon(
+      onPressed: _saving || _extracting ? null : _save,
+      icon: _saving
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : Icon(_editing == null ? Icons.person_add_alt_1 : Icons.save),
+      label: Text(_editing == null ? 'إنشاء حساب الموظف' : 'حفظ التعديلات'),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppColors.gold,
+        foregroundColor: AppColors.onGold,
+        minimumSize: const Size.fromHeight(50),
+      ),
+    ),
+    TextButton(
+      onPressed: _saving ? null : _clearForm,
+      child: Text(_editing == null ? 'العودة إلى القائمة' : 'إلغاء التعديل'),
+    ),
+  ];
 
   Widget _employeeCard(EmployeeRecord employee) {
     final updating = _updatingStatuses.contains(employee.id);
@@ -1049,26 +1053,7 @@ class _UsersScreenState extends State<UsersScreen> {
           key: ValueKey(_formOpen),
           padding: const EdgeInsets.all(16),
           children: [
-            if (_error != null)
-              Card(
-                child: ListTile(
-                  title: Text(_error!, textDirection: TextDirection.rtl),
-                  trailing: IconButton(
-                    onPressed: _load,
-                    icon: const Icon(Icons.refresh),
-                  ),
-                ),
-              ),
-            if (_branchError != null)
-              Card(
-                child: ListTile(
-                  title: Text(_branchError!, textDirection: TextDirection.rtl),
-                  trailing: IconButton(
-                    onPressed: _loadBranches,
-                    icon: const Icon(Icons.refresh),
-                  ),
-                ),
-              ),
+            ..._errorCards(),
             if (_formOpen) ...[
               Card(
                 color: context.colors.infoSurface,
@@ -1084,69 +1069,100 @@ class _UsersScreenState extends State<UsersScreen> {
               const SizedBox(height: 12),
               _employeeForm(branches),
             ] else ...[
-              ElevatedButton.icon(
-                onPressed: _openNewForm,
-                icon: const Icon(Icons.person_add_alt_1),
-                label: const Text('إضافة موظف'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.gold,
-                  foregroundColor: AppColors.onGold,
-                  minimumSize: const Size.fromHeight(50),
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _search,
-                textAlign: TextAlign.right,
-                decoration: InputDecoration(
-                  labelText: 'بحث بالاسم أو الرقم أو Username أو الفرع',
-                  prefixIcon: const Icon(Icons.search),
-                  suffixIcon: IconButton(
-                    onPressed: () => _search.clear(),
-                    icon: const Icon(Icons.clear),
-                  ),
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<int?>(
-                initialValue: _branchIdFilter,
-                decoration: const InputDecoration(
-                  labelText: 'تصفية حسب الفرع',
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  const DropdownMenuItem<int?>(
-                    value: null,
-                    child: Text('كل الفروع'),
-                  ),
-                  ...branches.map(
-                    (branch) => DropdownMenuItem<int?>(
-                      value: branch.id,
-                      child: Text('${branch.id} — ${branch.name}'),
-                    ),
-                  ),
-                ],
-                onChanged: (value) {
-                  setState(() => _branchIdFilter = value);
-                  _loadUsers();
-                },
-              ),
-              const SizedBox(height: 14),
-              if (_loading) const LinearProgressIndicator(),
-              if (!_loading && users.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text(
-                    'لا يوجد مستخدمون مطابقون.',
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ...users.map(_employeeCard),
+              ..._employeeList(branches, users),
             ],
           ],
         ),
       ),
     );
   }
+
+  /// Search by text, and only one branch.
+  List<Widget> _searchAndFilter(List<BranchRecord> branches) => [
+    TextField(
+      controller: _search,
+      textAlign: TextAlign.right,
+      decoration: InputDecoration(
+        labelText: 'بحث بالاسم أو الرقم أو Username أو الفرع',
+        prefixIcon: const Icon(Icons.search),
+        suffixIcon: IconButton(
+          onPressed: () => _search.clear(),
+          icon: const Icon(Icons.clear),
+        ),
+        border: const OutlineInputBorder(),
+      ),
+    ),
+    const SizedBox(height: 10),
+    DropdownButtonFormField<int?>(
+      initialValue: _branchIdFilter,
+      decoration: const InputDecoration(
+        labelText: 'تصفية حسب الفرع',
+        border: OutlineInputBorder(),
+      ),
+      items: [
+        const DropdownMenuItem<int?>(value: null, child: Text('كل الفروع')),
+        ...branches.map(
+          (branch) => DropdownMenuItem<int?>(
+            value: branch.id,
+            child: Text('${branch.id} — ${branch.name}'),
+          ),
+        ),
+      ],
+      onChanged: (value) {
+        setState(() => _branchIdFilter = value);
+        _loadUsers();
+      },
+    ),
+  ];
+
+  /// The employees, with the button to add one.
+  List<Widget> _employeeList(
+    List<BranchRecord> branches,
+    List<EmployeeRecord> users,
+  ) => [
+    ElevatedButton.icon(
+      onPressed: _openNewForm,
+      icon: const Icon(Icons.person_add_alt_1),
+      label: const Text('إضافة موظف'),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppColors.gold,
+        foregroundColor: AppColors.onGold,
+        minimumSize: const Size.fromHeight(50),
+      ),
+    ),
+    const SizedBox(height: 14),
+    ..._searchAndFilter(branches),
+    const SizedBox(height: 14),
+    if (_loading) const LinearProgressIndicator(),
+    if (!_loading && users.isEmpty)
+      const Padding(
+        padding: EdgeInsets.all(16),
+        child: Text('لا يوجد مستخدمون مطابقون.', textAlign: TextAlign.center),
+      ),
+    ...users.map(_employeeCard),
+  ];
+
+  /// What could not be loaded, each with a button to try again.
+  List<Widget> _errorCards() => [
+    if (_error != null)
+      Card(
+        child: ListTile(
+          title: Text(_error!, textDirection: TextDirection.rtl),
+          trailing: IconButton(
+            onPressed: _load,
+            icon: const Icon(Icons.refresh),
+          ),
+        ),
+      ),
+    if (_branchError != null)
+      Card(
+        child: ListTile(
+          title: Text(_branchError!, textDirection: TextDirection.rtl),
+          trailing: IconButton(
+            onPressed: _loadBranches,
+            icon: const Icon(Icons.refresh),
+          ),
+        ),
+      ),
+  ];
 }
