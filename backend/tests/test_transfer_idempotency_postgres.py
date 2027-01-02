@@ -437,6 +437,35 @@ def test_http_responses_describe_the_transfer(env, api):
     assert by_qr.json() == seen.json()
 
 
+def test_every_record_keeps_the_qr_code(env, api, engine, monkeypatch):
+    created = api("/transfers", env.payload, env.sender, uuid4()).json()
+    token, number = created["qr_token"], created["transaction_id"]
+    assert created["transfer"]["qr_token"] == token
+
+    def shown():
+        rows = [api.get("/transfers", side).json()[0] for side in (env.sender, env.receiver)]
+        scanned = api("/transfers/qr/lookup", {"qr_token": token}, env.receiver, None).json()
+        return {(row["transaction_id"], row["qr_token"]) for row in (*rows, scanned)}
+
+    assert shown() == {(number, token)}
+    # A code from the time when they ended after minutes.
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE transactions SET qr_expires_at = now() - interval '9 days'"
+                          " WHERE transaction_id = :t"), {"t": number})
+    for step, side in (("collect", env.sender), ("payout", env.receiver)):
+        done = api(f"/transfers/{number}/{step}", {"cashbox_id": side.cashbox_id}, side, uuid4())
+        assert done.status_code == 200, done.text
+        assert done.json()["transfer"]["qr_token"] == token
+        assert shown() == {(number, token)}
+    # The code finds a paid transfer, but never pays it again.
+    again = api(f"/transfers/{number}/payout", {"cashbox_id": env.receiver.cashbox_id},
+                env.receiver, uuid4())
+    assert again.status_code == 400
+
+    monkeypatch.setattr(service.settings, "IDEMPOTENCY_ENCRYPTION_KEY", "rotated")
+    assert api.get("/transfers", env.sender).json()[0]["qr_token"] is None
+
+
 def test_http_list_is_limited_to_the_branches_of_the_transfer(env, api, engine):
     reference = api("/transfers", env.payload, env.sender, uuid4()).json()[
         "transfer"]["transfer_reference"]

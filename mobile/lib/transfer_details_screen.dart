@@ -20,7 +20,6 @@ class TransferDetailsScreen extends StatefulWidget {
     super.key,
     required this.transfer,
     this.qrToken,
-    this.qrExpiresAt,
     this.service,
     this.authorizationService,
   });
@@ -32,14 +31,12 @@ class TransferDetailsScreen extends StatefulWidget {
     this.service,
     this.authorizationService,
   }) : transfer = outcome.transfer,
-       qrToken = outcome.qrToken,
-       qrExpiresAt = outcome.qrExpiresAt;
+       qrToken = outcome.qrToken;
 
   final TransferView transfer;
 
-  /// Known only when the backend has just returned the issued transfer.
+  /// Of a transfer that was just issued; otherwise [transfer] brings its own.
   final String? qrToken;
-  final DateTime? qrExpiresAt;
   final TransferService? service;
   final PayoutAuthorizationService? authorizationService;
 
@@ -67,9 +64,9 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
   bool _authorizationLoading = false;
   String? _authorizationError;
 
-  bool get _qrExpired =>
-      widget.qrExpiresAt != null &&
-      !widget.qrExpiresAt!.isAfter(DateTime.now());
+  /// Also of a paid transfer. Before the approval there is nothing to hand out.
+  String? get _qrToken =>
+      _notIssued ? null : _transfer.qrToken ?? widget.qrToken;
 
   bool get _canCollect =>
       _transfer.awaitsCollection &&
@@ -282,7 +279,7 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
       await Printing.layoutPdf(
         onLayout: (format) => createTransferPdf(
           _transfer,
-          _qrExpired ? null : widget.qrToken,
+          _qrToken,
           format,
           settings,
         ),
@@ -317,30 +314,6 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
     String two(int number) => number.toString().padLeft(2, '0');
     return '${value.year}-${two(value.month)}-${two(value.day)} '
         '${two(value.hour)}:${two(value.minute)}';
-  }
-
-  Widget _qr() {
-    if (_qrExpired) {
-      return const Text(
-        'انتهت صلاحية رمز QR. يُصرف باستخدام رقم الحوالة.',
-        textAlign: TextAlign.center,
-      );
-    }
-    return Column(
-      children: [
-        QrImageView(
-          key: const ValueKey('transfer-qr'),
-          data: widget.qrToken!,
-          size: 170,
-          backgroundColor: Colors.white,
-        ),
-        if (widget.qrExpiresAt != null)
-          Text(
-            'الرمز صالح حتى ${_time(widget.qrExpiresAt!)}',
-            style: TextStyle(fontSize: 12, color: context.colors.muted),
-          ),
-      ],
-    );
   }
 
   Widget _payoutElsewhere() {
@@ -561,10 +534,13 @@ class _TransferDetailsScreenState extends State<TransferDetailsScreen> {
                     ),
                     const SizedBox(height: 8),
                     Chip(label: Text(_transfer.statusLabel)),
-                    if (widget.qrToken != null &&
-                        !_transfer.isPaid &&
-                        !_notIssued)
-                      _qr(),
+                    if (_qrToken case final token?)
+                      QrImageView(
+                        key: const ValueKey('transfer-qr'),
+                        data: token,
+                        size: 170,
+                        backgroundColor: Colors.white,
+                      ),
                     const SizedBox(height: 10),
                     _line('المرسل', _transfer.senderName ?? '-'),
                     _line('الفرع المرسل', _transfer.sendingBranchName),

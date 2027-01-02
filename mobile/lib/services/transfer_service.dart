@@ -95,6 +95,7 @@ class TransferView {
     required this.paidAt,
     required this.cashboxIds,
     this.approvalStatus,
+    this.qrToken,
   });
 
   final int transactionId;
@@ -113,6 +114,9 @@ class TransferView {
 
   /// Null when the transfer needed no approval of a manager.
   final String? approvalStatus;
+
+  /// What the QR code holds, if the backend still knows it.
+  final String? qrToken;
 
   String get total => formatCents(parseCents(amount)! + parseCents(fee)!);
   bool get awaitsApproval => status == 'pending' && approvalStatus == 'pending';
@@ -153,6 +157,7 @@ class TransferView {
         : DateTime.parse(json['paid_at'] as String).toLocal(),
     cashboxIds: (json['cashbox_ids'] as List).cast<int>(),
     approvalStatus: json['approval_status'] as String?,
+    qrToken: json['qr_token'] as String?,
   );
 }
 
@@ -219,14 +224,12 @@ class TransferOutcome {
     required this.type,
     required this.transfer,
     this.qrToken,
-    this.qrExpiresAt,
     this.journalEntryId,
   });
 
   final TransferOperationType type;
   final TransferView transfer;
   final String? qrToken;
-  final DateTime? qrExpiresAt;
   final int? journalEntryId;
 
   factory TransferOutcome.fromJson(
@@ -238,9 +241,6 @@ class TransferOutcome {
       Map<String, dynamic>.from(json['transfer'] as Map),
     ),
     qrToken: json['qr_token'] as String?,
-    qrExpiresAt: json['qr_expires_at'] == null
-        ? null
-        : DateTime.parse(json['qr_expires_at'] as String).toLocal(),
     journalEntryId: type == TransferOperationType.create
         ? null
         : json['journal_entry_id'] as int,

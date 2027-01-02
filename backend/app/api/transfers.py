@@ -310,7 +310,7 @@ def decide_transfer(
 def get_transfer_by_reference(
     reference: str,
     db: Session = Depends(get_db),
-    # The QR code expires after minutes, so payout staff also need the number.
+    # Payout staff also need the number: a code may be lost or unreadable.
     current_user: User = Depends(
         require_any_permission("issue_transfers", "payout_transfers")
     ),
@@ -347,7 +347,7 @@ def get_transfer_by_qr(
     if transaction_id is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Transfer not found or QR code expired",
+            detail="Transfer not found",
         )
 
     return service.get_transfer_view(db, transaction_id, current_user.user_id)

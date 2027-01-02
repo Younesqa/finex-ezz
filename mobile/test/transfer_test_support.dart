@@ -64,7 +64,6 @@ class FakeTransferBackend {
       return jsonReply({
         'transaction_id': number,
         'qr_token': 'qr-$number',
-        'qr_expires_at': '2099-01-01T00:00:00+00:00',
         'already_processed': false,
         'transfer': transferJson(id: number, status: 'pending'),
       }, 201);

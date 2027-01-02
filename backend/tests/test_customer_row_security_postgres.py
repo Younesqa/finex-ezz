@@ -490,7 +490,8 @@ def test_transfers_are_found_only_by_verified_staff(world, sql, money, api):  # 
     assert api.get(f"/transfers/reference/{reference}", world.a.employee).status_code == 403
     world.owner("UPDATE transactions SET qr_expires_at = now() - interval '1 minute'"
                 " WHERE transaction_id = :t", t=money["pending"])
-    assert sql.run(find, world.b.manager, r=None, q=qr) == [(None,)]
+    # The date of an old code does not end it (f5d2b8c6a397).
+    assert sql.run(find, world.b.manager, r=None, q=qr) == found
 
 
 def test_closed_functions_and_tables_stay_closed(world, sql, money):  # noqa: F811

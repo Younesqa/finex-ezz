@@ -24,7 +24,8 @@ from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
-TRANSFER_QR_EXPIRY_MINUTES = 15
+# The database demands a date. Since f5d2b8c6a397 nothing reads it: a code never ends.
+TRANSFER_QR_EXPIRY = timedelta(days=3650)
 
 
 class BranchUnavailable(Exception):
@@ -198,6 +199,23 @@ def _decrypt_qr_token(encrypted_token: str) -> str:
     return aesgcm.decrypt(nonce, ciphertext, None).decode("utf-8")
 
 
+def _stored_qr_token(encrypted: str | None, transaction_id: int) -> str | None:
+    """The original token, or None if the encryption key changed since. The transfer is
+    still found by its number then, and ciphertext is never handed out as a token."""
+    if not encrypted:
+        return None
+    try:
+        return _decrypt_qr_token(encrypted)
+    except (InvalidTag, ValueError):
+        logger.error("Cannot decrypt stored QR token for transaction %s", transaction_id)
+        return None
+
+
+def _transfer_view(row) -> dict:
+    """One row of TRANSFER_VIEW_SQL, with a QR token that can be shown."""
+    return {**row, "qr_token": _stored_qr_token(row["qr_token"], row["transaction_id"])}
+
+
 def create_transfer(
     db: Session,
     data,
@@ -218,12 +236,12 @@ def create_transfer(
     6. Store idempotency record with full response (QR token encrypted)
     7. Commit
     
-    Security: Raw QR token is returned only on first successful creation.
-    On idempotent replay, the original QR token is returned from encrypted storage.
+    The record keeps the QR token encrypted. Replays and every view of the transfer
+    (TRANSFER_VIEW_SQL) return the original token from there.
     """
     raw_qr_token = secrets.token_urlsafe(32)
     qr_hash = hashlib.sha256(raw_qr_token.encode("utf-8")).hexdigest()
-    qr_expiry = datetime.now(timezone.utc) + timedelta(minutes=TRANSFER_QR_EXPIRY_MINUTES)
+    qr_expiry = datetime.now(timezone.utc) + TRANSFER_QR_EXPIRY
 
     # Only client-supplied data and the actor belong in the hash. The QR token and
     # its expiry are generated per attempt and would make every retry look different.
@@ -251,20 +269,10 @@ def create_transfer(
                 if existing["completed_at"] is not None and existing["response_body"]:
                     # Return stored response with decrypted original QR token
                     stored = existing["response_body"]
-                    try:
-                        raw_qr = _decrypt_qr_token(stored["qr_token"])
-                    except InvalidTag:
-                        # The encryption key changed. The transfer still exists, so
-                        # report it, but never hand out ciphertext as a QR token.
-                        logger.error(
-                            "Cannot decrypt stored QR token for transaction %s",
-                            stored["transaction_id"],
-                        )
-                        raw_qr = None
                     return {
                         "transaction_id": stored["transaction_id"],
-                        "qr_token": raw_qr,  # Original decrypted QR token
-                        "qr_expires_at": stored.get("qr_expires_at"),
+                        "qr_token": _stored_qr_token(
+                            stored["qr_token"], stored["transaction_id"]),
                         "already_processed": True,
                     }
                 elif existing["response_status"] is not None:
@@ -340,7 +348,6 @@ def create_transfer(
         response_body = {
             "transaction_id": transaction_id,
             "qr_token": encrypted_qr,  # Stored encrypted
-            "qr_expires_at": qr_expiry.isoformat(),
             "already_processed": False,
         }
 
@@ -364,7 +371,6 @@ def create_transfer(
         return {
             "transaction_id": transaction_id,
             "qr_token": raw_qr_token,
-            "qr_expires_at": qr_expiry.isoformat(),
             "already_processed": False,
         }
 
@@ -387,7 +393,7 @@ def find_transfer_by_reference(
 def find_transfer_by_qr(
     db: Session, raw_qr_token: str, viewer_user_id: int
 ) -> int | None:
-    """The same for a QR code that has not expired."""
+    """The same for the QR code of a transfer."""
     qr_hash = hashlib.sha256(raw_qr_token.encode("utf-8")).hexdigest()
     return _find_transfer(db, viewer_user_id, qr_hash=qr_hash)
 
@@ -446,6 +452,10 @@ TRANSFER_VIEW_SQL = """
         reviewer.full_name AS reviewed_by_name,
         a.reviewed_at,
         a.review_notes,
+        -- Encrypted; _transfer_view() opens it. It finds no more than the number above.
+        (SELECT r.response_body ->> 'qr_token' FROM public.idempotency_records r
+         WHERE r.operation_type = 'create_transfer' AND r.resource_id = t.transaction_id
+         LIMIT 1) AS qr_token,
         -- An account that was disabled just after its operation committed must still get
         -- the result; the function would refuse it, as if nothing had happened.
         CASE WHEN EXISTS (
@@ -495,7 +505,7 @@ def get_transfer_view(
             "limit": 1,
         },
     ).mappings().one()
-    return dict(row)
+    return _transfer_view(row)
 
 
 def list_branch_transfers(
@@ -543,7 +553,7 @@ def list_branch_transfers(
         )),
         params,
     ).mappings()
-    return [dict(row) for row in rows]
+    return [_transfer_view(row) for row in rows]
 
 
 def count_issued_today(db: Session, actor: User) -> int:
@@ -595,7 +605,7 @@ def list_transfer_approvals(
         )),
         params,
     ).mappings()
-    return [dict(row) for row in rows]
+    return [_transfer_view(row) for row in rows]
 
 
 def decide_transfer(

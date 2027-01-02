@@ -69,6 +69,8 @@ class TransferView(BaseModel):
     cashbox_ids: list[int]
     # Null when the transfer needed no approval. It is collected only once 'approved'.
     approval_status: str | None
+    # What the QR code holds. Null when it was encrypted with a key that was replaced.
+    qr_token: str | None = None
 
 
 TransferApprovalStatus = Literal["pending", "approved", "rejected"]
@@ -137,7 +139,6 @@ class TransferCreateResponse(BaseModel):
     transaction_id: int
     transfer: TransferView
     qr_token: str | None = None
-    qr_expires_at: str | None = None
     already_processed: bool = False
 
 

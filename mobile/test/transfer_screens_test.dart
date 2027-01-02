@@ -39,7 +39,6 @@ void main() {
     WidgetTester tester,
     String status, {
     String? qrToken,
-    DateTime? qrExpiresAt,
   }) async {
     tester.view
       ..physicalSize = const Size(900, 2000)
@@ -48,9 +47,10 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: TransferDetailsScreen(
-          transfer: transferView(status: status),
-          qrToken: qrToken,
-          qrExpiresAt: qrExpiresAt,
+          transfer: TransferView.fromJson({
+            ...transferJson(status: status),
+            'qr_token': qrToken,
+          }),
           service: service,
         ),
       ),
@@ -210,16 +210,20 @@ void main() {
     }
   });
 
-  testWidgets('shows the backend QR code only while it is valid', (
-    tester,
-  ) async {
+  testWidgets('a transfer of the records keeps its QR code', (tester) async {
     await signIn('1', _issuer);
     final qr = find.byKey(const ValueKey('transfer-qr'));
-    await show(tester, 'pending', qrToken: 't', qrExpiresAt: DateTime(2099));
-    expect(qr, findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-    await show(tester, 'pending', qrToken: 't', qrExpiresAt: DateTime(2020));
-    expect(qr, findsNothing);
-    expect(find.textContaining('انتهت صلاحية رمز QR'), findsOneWidget);
+    for (final (status, token, shown) in [
+      ('pending', 't', true),
+      ('approved', 't', true),
+      ('completed', 't', true),
+      ('rejected', 't', false),
+      // The server cannot read it any more.
+      ('approved', null, false),
+    ]) {
+      await tester.pumpWidget(const SizedBox());
+      await show(tester, status, qrToken: token);
+      expect(qr, shown ? findsOneWidget : findsNothing, reason: '$status $token');
+    }
   });
 }
