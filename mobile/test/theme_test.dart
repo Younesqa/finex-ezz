@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mobile/ai_anomalies_screen.dart';
 import 'package:mobile/app_theme.dart';
 import 'package:mobile/approvals_screen.dart';
 import 'package:mobile/attendance_display_devices_screen.dart';
@@ -25,7 +24,6 @@ import 'package:mobile/dashboards/manager_dashboard.dart';
 import 'package:mobile/database_modules_screen.dart';
 import 'package:mobile/directory_report_screen.dart';
 import 'package:mobile/employee_transfers_screen.dart';
-import 'package:mobile/exchange_menu.dart';
 import 'package:mobile/exchange_rates_screen.dart';
 import 'package:mobile/exchange_records_screen.dart';
 import 'package:mobile/exchange_screen.dart';
@@ -104,7 +102,6 @@ final _screens = <String, Widget Function()>{
   'password requests': () => const PasswordResetRequestsScreen(),
   'approvals': () => const ApprovalsScreen(),
   'audit log': () => const AuditLogsScreen(),
-  'AI anomalies': () => const AiAnomaliesScreen(),
   'predictions': () => const CurrencyPredictionsScreen(),
   'database modules': () => const DatabaseModulesScreen(),
   'notifications': () => const Scaffold(body: NotificationsPanel()),
@@ -133,7 +130,6 @@ final _screens = <String, Widget Function()>{
   'transfer fees': () => const TransferFeesScreen(),
   'transfer requests': () => const TransferRequestsScreen(),
   'employee transfers': () => const EmployeeTransfersScreen(),
-  'exchange menu': () => const ExchangeMenu(),
   'quick exchange': () => const ExchangeScreen(),
   'cash exchange': () => const ExchangeScreen(isQuick: false),
   'exchange records': () => const ExchangeRecordsScreen(),
@@ -334,9 +330,7 @@ void main() {
       for (final file in Directory('lib').listSync(recursive: true))
         if (file is File &&
             file.path.endsWith('.dart') &&
-            !file.path.endsWith('app_theme.dart') &&
-            // Not used by the app.
-            !file.path.endsWith('${Platform.pathSeparator}dashboard_screen.dart'))
+            !file.path.endsWith('app_theme.dart'))
           for (final (i, line) in file.readAsLinesSync().indexed)
             if (own.hasMatch(line)) '${file.path}:${i + 1}: ${line.trim()}',
     ];

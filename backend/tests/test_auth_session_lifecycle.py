@@ -25,9 +25,10 @@ from app.models.auth_session import AuthSession
 from app.models.branch import Branch
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
+from app.models.user_audit_event import UserAuditEvent
 from app.services.auth_service import authenticate_user
+from app.services.employee_service import set_user_status
 from app.services.token_service import revoke_refresh_token
-from app.services.user_service import set_user_active
 from app.schemas.refresh import RefreshRequest
 
 
@@ -98,6 +99,7 @@ class AuthSessionLifecycleTests(unittest.TestCase):
         with self.SessionLocal() as cleanup:
             cleanup.query(RefreshToken).delete()
             cleanup.query(AuthSession).delete()
+            cleanup.query(UserAuditEvent).delete()
             cleanup.query(User).delete()
             cleanup.query(Branch).delete()
             cleanup.commit()
@@ -291,7 +293,25 @@ class AuthSessionLifecycleTests(unittest.TestCase):
             self.db.scalar(select(AuthSession.session_id).where(AuthSession.user_id == self.user.user_id)),
         )
 
-        self.assertTrue(set_user_active(self.db, self.user.user_id, False))
+        manager = User(
+            branch_id=1,
+            full_name="Manager",
+            username=f"manager-{id(self)}",
+            password_hash="test-hash",
+            role="manager",
+            is_active=True,
+        )
+        self.db.add(manager)
+        self.db.commit()
+
+        set_user_status(
+            self.db,
+            user_id=self.user.user_id,
+            is_active=False,
+            actor=manager,
+            ip_address=None,
+        )
+        self.assertFalse(self.db.get(User, self.user.user_id).is_active)
         self.assertTrue(
             all(s.revoked_at is not None for s in self.db.scalars(
                 select(AuthSession).where(AuthSession.user_id == self.user.user_id)
