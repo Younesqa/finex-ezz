@@ -37,6 +37,7 @@ Map<String, dynamic> _json(int id, {String approval = 'pending'}) => {
 class _Backend {
   List<Map<String, dynamic>> requests = [];
   String notification = 'transfer_request';
+  String action = 'transfer';
   final List<http.Request> calls = [];
 
   List<http.Request> get decisions => [
@@ -57,7 +58,7 @@ class _Backend {
         'is_read': call.method == 'PATCH',
         'created_at': '2027-01-01T10:00:00Z',
         'read_at': null,
-        'action_type': 'transfer',
+        'action_type': action,
         'action_id': 1,
       };
       return jsonReply(
@@ -75,6 +76,13 @@ class _Backend {
       return jsonReply([
         for (final item in requests)
           if (status == null || item['approval_status'] == status) item,
+      ]);
+    }
+    if (path == '/transfers' || path.endsWith('/api/transfers')) {
+      final id = call.url.queryParameters['transaction_id'];
+      return jsonReply([
+        for (final item in requests)
+          if (id == null || '${item['transaction_id']}' == id) item,
       ]);
     }
     if (path.contains('/reference/')) return jsonReply(requests.first);
@@ -290,4 +298,36 @@ void main() {
       findsOneWidget,
     );
   });
+
+  for (final found in [true, false]) {
+    testWidgets('an unusual transfer ${found ? 'opens' : 'of another branch '
+              'does not open'} from its notification', (tester) async {
+      await signIn(manager: true);
+      backend
+        ..notification = 'unusual_transfer'
+        ..action = 'transfer_alert'
+        ..requests = [_json(2), if (found) _json(1)];
+      await show(
+        tester,
+        ManagerDashboard(
+          notificationService: notifications,
+          transferService: service,
+        ),
+      );
+      await tester.tap(find.byTooltip('الإشعارات'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+      await tester.tap(find.text('عنوان'));
+      await tester.pumpAndSettle();
+      final details = find.byType(TransferDetailsScreen);
+      expect(details, found ? findsOneWidget : findsNothing);
+      if (found) {
+        final screen = tester.widget<TransferDetailsScreen>(details);
+        expect(screen.transfer.transactionId, 1);
+      } else {
+        expect(find.text('الحوالة غير متاحة في فرعك.'), findsOneWidget);
+      }
+      expect(backend.calls.where((c) => c.method == 'PATCH'), hasLength(1));
+    });
+  }
 }

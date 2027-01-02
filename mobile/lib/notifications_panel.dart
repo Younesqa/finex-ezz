@@ -26,6 +26,7 @@ class NotificationsPanel extends StatelessWidget {
     'attendance_review' || 'attendance_decision' => Icons.schedule_outlined,
     'password_reset_request' => Icons.lock_reset,
     'ai_alert' => Icons.insights_outlined,
+    'unusual_transfer' => Icons.warning_amber_rounded,
     _ => Icons.notifications_outlined,
   };
 

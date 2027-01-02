@@ -673,6 +673,21 @@ class TransferService {
     ),
   );
 
+  /// The one that a notification is about, or null if it is not of this branch.
+  Future<TransferView?> findById(int id) async {
+    final found = _list(
+      await _read(
+        () => _api.get(
+          Uri.parse(
+            ApiConfig.transfersEndpoint,
+          ).replace(queryParameters: {'transaction_id': '$id'}),
+        ),
+      ),
+      TransferView.fromJson,
+    );
+    return found.where((transfer) => transfer.transactionId == id).firstOrNull;
+  }
+
   Future<TransferView> findByReference(String reference) async {
     final trimmed = reference.trim();
     // Issued numbers are "FX-" followed by lower-case hexadecimal digits.

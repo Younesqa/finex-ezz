@@ -223,6 +223,8 @@ def list_transfers(
     search: str | None = Query(default=None, max_length=100),
     created_from: datetime | None = None,
     created_to: datetime | None = None,
+    # The one that a notification is about.
+    transaction_id: int | None = Query(default=None, gt=0, le=2**31 - 1),
     limit: int = Query(default=50, ge=1, le=100),
     db: Session = Depends(get_db),
     current_user: User = Depends(
@@ -236,6 +238,7 @@ def list_transfers(
         search=search,
         created_from=created_from,
         created_to=created_to,
+        transaction_id=transaction_id,
         limit=limit,
     )
 

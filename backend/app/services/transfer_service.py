@@ -516,6 +516,7 @@ def list_branch_transfers(
     search: str | None = None,
     created_from: datetime | None = None,
     created_to: datetime | None = None,
+    transaction_id: int | None = None,
     limit: int = 50,
 ) -> list[dict]:
     """Newest transfers that the branch sent, should receive or paid out."""
@@ -544,6 +545,9 @@ def list_branch_transfers(
     if created_to is not None:
         conditions += " AND t.created_at < :created_to"
         params["created_to"] = created_to
+    if transaction_id is not None:
+        conditions += " AND t.transaction_id = :transaction_id"
+        params["transaction_id"] = transaction_id
     act_as(db, viewer_user_id)
     rows = db.execute(
         text(TRANSFER_VIEW_SQL.format(

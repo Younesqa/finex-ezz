@@ -9,6 +9,7 @@ import '../approvals_screen.dart';
 import '../attendance_screen.dart';
 import '../audit_logs_screen.dart';
 import '../password_reset_requests_screen.dart';
+import '../transfer_details_screen.dart';
 import '../transfer_requests_screen.dart';
 import '../transfers_menu.dart';
 import '../outgoing_transfer_screen.dart';
@@ -35,7 +36,8 @@ import '../notifications_panel.dart';
 import '../database_modules_screen.dart';
 import '../settings_screen.dart';
 import '../reports_screen.dart';
-import '../services/transfer_service.dart' show TransferService;
+import '../services/transfer_service.dart'
+    show TransferException, TransferService;
 import '../services/vault_service.dart' show VaultService;
 import '../services/cashbox_closing_service.dart' show CashboxClosingService;
 import '../today_transfers_card.dart';
@@ -149,10 +151,30 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     super.dispose();
   }
 
+  /// The unusual transfer itself. Without it the notification is only read.
+  Future<Widget?> _alertedTransfer(AppNotification item) async {
+    var problem = 'الحوالة غير متاحة في فرعك.';
+    try {
+      final transfer = await _transfers.findById(item.actionId!);
+      if (transfer != null) {
+        return TransferDetailsScreen(transfer: transfer, service: _transfers);
+      }
+    } on TransferException catch (error) {
+      problem = error.message;
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(problem)));
+    }
+    return null;
+  }
+
   /// Marks it as read and opens the screen where its record is handled.
   Future<void> _openNotification(AppNotification item) async {
     final manager = FinExSession.isManager;
     final screen = switch (item.actionType) {
+      'transfer_alert' => await _alertedTransfer(item),
       'payout_authorization' => ApprovalsScreen(
         service: _payoutAuthorizations,
         ownRequests: item.type == 'payout_decision',
@@ -182,6 +204,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
       ),
       _ => null,
     };
+    if (!mounted) return;
     final read = item.isRead
         ? Future<void>.value()
         : _notifications.setRead(item, true);
