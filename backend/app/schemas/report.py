@@ -27,6 +27,36 @@ class BalanceSheet(BaseModel):
     difference: Decimal
 
 
+class EmployeeCurrencyActivity(BaseModel):
+    """[bought] and [sold] are in the base currency of the pairs."""
+
+    currency_code: str
+    issued_count: int
+    issued: Decimal
+    fees: Decimal
+    paid_count: int
+    paid: Decimal
+    bought_count: int
+    bought: Decimal
+    sold_count: int
+    sold: Decimal
+    cash_in: Decimal
+    cash_out: Decimal
+    # Of the closings, both positive.
+    shortage: Decimal
+    surplus: Decimal
+
+
+class EmployeeActivity(BaseModel):
+    """What one employee did in the branch. Without [currencies] they moved nothing."""
+
+    user_id: int
+    full_name: str
+    is_active: bool
+    closings: int
+    currencies: list[EmployeeCurrencyActivity]
+
+
 class IncomeStatement(BaseModel):
     """What was posted in the branch from [created_from] and before [created_to]."""
 

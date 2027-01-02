@@ -48,6 +48,8 @@ class ApiConfig {
       '$baseUrl/api/reports/balance-sheet';
   static const String incomeStatementEndpoint =
       '$baseUrl/api/reports/income-statement';
+  static const String employeeActivityEndpoint =
+      '$baseUrl/api/reports/employee-activity';
   static const String expensesEndpoint = '$baseUrl/api/expenses';
   static const String customerVouchersEndpoint =
       '$baseUrl/api/customer-vouchers';

@@ -1,7 +1,8 @@
 """The financial statements of the reader's own branch.
 
 The rules are in finex_api_branch_accounts() of migration a7c4e1f9b268: it takes the reader
-only with the proof, checks the permission and chooses the branch.
+only with the proof, checks the permission and chooses the branch. So does
+finex_api_employee_activity() of c8e5a2f7d941 for managers.
 """
 
 from datetime import datetime, timezone
@@ -38,11 +39,27 @@ def balance_sheet(db: Session, *, actor_id: int, as_of: datetime | None = None) 
     }
 
 
+def employee_activity(
+    db: Session, *, actor_id: int, created_from: datetime, created_to: datetime
+) -> list:
+    _check_period(created_from, created_to)
+    try:
+        act_as(db, actor_id)
+        return db.execute(
+            text("""
+                SELECT * FROM public.finex_api_employee_activity(
+                    :actor_id, CAST(:start AS timestamptz), CAST(:end AS timestamptz))
+            """),
+            {"actor_id": actor_id, "start": created_from, "end": created_to},
+        ).mappings().all()
+    except DBAPIError as error:
+        raise _translated(db, error) from error
+
+
 def income_statement(
     db: Session, *, actor_id: int, created_from: datetime, created_to: datetime
 ) -> dict:
-    if created_from >= created_to:
-        raise HTTPException(400, "يجب ألا يكون تاريخ البداية بعد تاريخ النهاية.")
+    _check_period(created_from, created_to)
     branch_name, accounts = _accounts(db, actor_id, created_from, created_to)
     revenue, expenses = _total(accounts["revenue"]), _total(accounts["expense"])
     return {
@@ -55,6 +72,20 @@ def income_statement(
         "total_expenses": expenses,
         "net_result": revenue - expenses,
     }
+
+
+def _check_period(created_from: datetime, created_to: datetime) -> None:
+    if created_from >= created_to:
+        raise HTTPException(400, "يجب ألا يكون تاريخ البداية بعد تاريخ النهاية.")
+
+
+def _translated(db: Session, error: DBAPIError) -> Exception:
+    db.rollback()
+    if getattr(error.orig, "sqlstate", None) == UNDEFINED_FUNCTION:
+        return HTTPException(503, "القوائم المالية غير مفعّلة على الخادم بعد.")
+    return business_error(
+        error, forbidden="You do not have permission to view financial reports"
+    ) or error
 
 
 def _total(rows: list) -> Decimal:
@@ -75,17 +106,7 @@ def _accounts(
             {"actor_id": actor_id, "start": start, "end": end},
         ).mappings().all()
     except DBAPIError as error:
-        db.rollback()
-        if getattr(error.orig, "sqlstate", None) == UNDEFINED_FUNCTION:
-            raise HTTPException(
-                503, "القوائم المالية غير مفعّلة على الخادم بعد."
-            ) from error
-        translated = business_error(
-            error, forbidden="You do not have permission to view financial reports"
-        )
-        if translated is None:
-            raise
-        raise translated from error
+        raise _translated(db, error) from error
     accounts = {
         kind: [row for row in rows if row["account_type"] == kind]
         for kind in ("asset", "liability", "equity", "revenue", "expense")

@@ -58,6 +58,51 @@ class IncomeStatement {
   final String totalRevenue, totalExpenses, netResult;
 }
 
+/// What one employee did in the branch in a period.
+class EmployeeActivity {
+  EmployeeActivity.fromJson(Map<String, dynamic> json)
+    : userId = json['user_id'] as int,
+      name = json['full_name'] as String,
+      isActive = json['is_active'] as bool,
+      closings = json['closings'] as int,
+      currencies = [
+        for (final item in json['currencies'] as List)
+          CurrencyActivity.fromJson(Map<String, dynamic>.from(item as Map)),
+      ];
+
+  final int userId, closings;
+  final String name;
+  final bool isActive;
+
+  /// Only those in which something happened.
+  final List<CurrencyActivity> currencies;
+
+  bool get isIdle => closings == 0 && currencies.isEmpty;
+}
+
+class CurrencyActivity {
+  CurrencyActivity.fromJson(Map<String, dynamic> json)
+    : code = json['currency_code'] as String,
+      issuedCount = json['issued_count'] as int,
+      paidCount = json['paid_count'] as int,
+      boughtCount = json['bought_count'] as int,
+      soldCount = json['sold_count'] as int,
+      issued = _amount(json['issued']),
+      fees = _amount(json['fees']),
+      paid = _amount(json['paid']),
+      bought = _amount(json['bought']),
+      sold = _amount(json['sold']),
+      cashIn = _amount(json['cash_in']),
+      cashOut = _amount(json['cash_out']),
+      shortage = _amount(json['shortage']),
+      surplus = _amount(json['surplus']);
+
+  final String code;
+  final int issuedCount, paidCount, boughtCount, soldCount;
+  final String issued, fees, paid, bought, sold;
+  final String cashIn, cashOut, shortage, surplus;
+}
+
 /// [trimDecimal] knows positive numbers only, and these may be negative.
 String _amount(Object? value) {
   final text = value as String;
@@ -86,19 +131,30 @@ class FinancialReportService {
   );
 
   /// What was posted from [from] and before [to].
-  Future<IncomeStatement> incomeStatement(DateTime from, DateTime to) => _get(
-    ApiConfig.incomeStatementEndpoint,
-    {
-      'created_from': from.toUtc().toIso8601String(),
-      'created_to': to.toUtc().toIso8601String(),
-    },
-    IncomeStatement.fromJson,
-  );
+  Future<IncomeStatement> incomeStatement(DateTime from, DateTime to) =>
+      _get(ApiConfig.incomeStatementEndpoint, {
+        'created_from': from.toUtc().toIso8601String(),
+        'created_to': to.toUtc().toIso8601String(),
+      }, IncomeStatement.fromJson);
 
-  Future<T> _get<T>(
+  /// Of every employee, from [from] and before [to]. Only for managers.
+  Future<List<EmployeeActivity>> employeeActivity(DateTime from, DateTime to) =>
+      _get(
+        ApiConfig.employeeActivityEndpoint,
+        {
+          'created_from': from.toUtc().toIso8601String(),
+          'created_to': to.toUtc().toIso8601String(),
+        },
+        (List<dynamic> json) => [
+          for (final item in json)
+            EmployeeActivity.fromJson(Map<String, dynamic>.from(item as Map)),
+        ],
+      );
+
+  Future<T> _get<T, J>(
     String endpoint,
     Map<String, String> query,
-    T Function(Map<String, dynamic> json) parse,
+    T Function(J json) parse,
   ) async {
     final http.Response response = await _api.get(
       Uri.parse(endpoint).replace(queryParameters: query),
@@ -108,7 +164,7 @@ class FinancialReportService {
       throw ApiFailure({'detail': detailOf(text)}, 'تعذر تحميل التقرير.');
     }
     try {
-      return parse(jsonDecode(text) as Map<String, dynamic>);
+      return parse(jsonDecode(text) as J);
     } catch (_) {
       throw const FormatException('Invalid financial statement');
     }

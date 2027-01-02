@@ -5,14 +5,14 @@ import 'audit_logs_screen.dart';
 import 'cash_archive_screen.dart';
 import 'cashboxes_screen.dart';
 import 'directory_report_screen.dart';
+import 'employee_activity_screen.dart';
 import 'financial_statement_screen.dart';
 import 'services/exchange_service.dart';
 import 'services/financial_report_service.dart';
 import 'session_context.dart';
 import 'transfers_archive_screen.dart';
 
-/// Every report opens the screen that reads it from the server. A report the
-/// server does not offer yet is listed as such and cannot be opened.
+/// Every report opens the screen that reads it from the server.
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key, this.exchangeService, this.financialService});
 
@@ -75,34 +75,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
           'عناوين المراكز والفروع',
           () => const DirectoryReportScreen.branches(),
         ),
-        const _Report('حركات الموظفين'),
+        _Report(
+          'حركات الموظفين',
+          () => EmployeeActivityScreen(service: widget.financialService),
+        ),
       ]),
       _ReportGroup('الأرشيف والرقابة', Icons.fact_check_outlined, [
         _Report('سجل التدقيق', () => const AuditLogsScreen()),
-        _Report(
-          'أرشيف جميع الحركات المالية',
-          () => const CashArchiveScreen(),
-        ),
+        _Report('أرشيف جميع الحركات المالية', () => const CashArchiveScreen()),
       ]),
     ],
   ];
 
-  Widget _reportTile(_Report report) {
-    final open = report.open;
-    return ListTile(
-      contentPadding: const EdgeInsetsDirectional.only(start: 50, end: 18),
-      enabled: open != null,
-      title: Text(report.name),
-      subtitle: open == null ? const Text('قيد التطوير') : null,
-      trailing: open == null ? null : const Icon(Icons.chevron_left),
-      onTap: open == null
-          ? null
-          : () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => open()),
-            ),
-    );
-  }
+  Widget _reportTile(_Report report) => ListTile(
+    contentPadding: const EdgeInsetsDirectional.only(start: 50, end: 18),
+    title: Text(report.name),
+    trailing: const Icon(Icons.chevron_left),
+    onTap: () => Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => report.open()),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -159,12 +152,10 @@ class _ReportGroup {
 }
 
 class _Report {
-  const _Report(this.name, [this.open]);
+  const _Report(this.name, this.open);
 
   final String name;
-
-  /// Null while the server has no such report.
-  final Widget Function()? open;
+  final Widget Function() open;
 }
 
 /// The newest exchanges the server shows this user, for reading only.

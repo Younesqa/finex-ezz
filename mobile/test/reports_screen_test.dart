@@ -5,6 +5,7 @@ import 'package:mobile/audit_logs_screen.dart';
 import 'package:mobile/cash_archive_screen.dart';
 import 'package:mobile/cashboxes_screen.dart';
 import 'package:mobile/directory_report_screen.dart';
+import 'package:mobile/employee_activity_screen.dart';
 import 'package:mobile/financial_statement_screen.dart';
 import 'package:mobile/reports_screen.dart';
 import 'package:mobile/services/exchange_service.dart';
@@ -70,6 +71,7 @@ void main() {
     ('التقارير المالية', 'أرصدة الصناديق حسب العملة', CashboxesScreen),
     ('الموظفون والفروع', 'أسماء الموظفين', DirectoryReportScreen),
     ('الموظفون والفروع', 'عناوين المراكز والفروع', DirectoryReportScreen),
+    ('الموظفون والفروع', 'حركات الموظفين', EmployeeActivityScreen),
     ('الأرشيف والرقابة', 'سجل التدقيق', AuditLogsScreen),
     ('الأرشيف والرقابة', 'أرشيف جميع الحركات المالية', CashArchiveScreen),
   ];
@@ -82,33 +84,12 @@ void main() {
         ReportsScreen(exchangeService: ExchangeService(apiClient: api.client)),
       );
       expect(find.textContaining('ربط التطبيق'), findsNothing);
+      expect(find.text('قيد التطوير'), findsNothing);
       await tap(tester, group);
       await tester.tap(find.text(report));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(screen), findsOneWidget);
-    });
-  }
-
-  const missing = <(String, String)>[
-    ('الموظفون والفروع', 'حركات الموظفين'),
-  ];
-
-  for (final (group, report) in missing) {
-    testWidgets('$report is marked as not ready and does not open', (
-      tester,
-    ) async {
-      await connect(() => jsonReply([]));
-      await showScreen(tester, const ReportsScreen());
-      await tap(tester, group);
-      final tile = find.widgetWithText(ListTile, report);
-      expect(
-        find.descendant(of: tile, matching: find.text('قيد التطوير')),
-        findsOneWidget,
-      );
-      await tester.tap(tile);
-      await tester.pumpAndSettle();
-      expect(find.widgetWithText(AppBar, 'التقارير'), findsOneWidget);
     });
   }
 
@@ -118,11 +99,7 @@ void main() {
     employee({'view_financial_reports': true});
     await showScreen(tester, const ReportsScreen());
     expect(find.text('حركات الصرافة'), findsOneWidget);
-    for (final group in [
-      'الحوالات',
-      'الموظفون والفروع',
-      'الأرشيف والرقابة',
-    ]) {
+    for (final group in ['الحوالات', 'الموظفون والفروع', 'الأرشيف والرقابة']) {
       expect(find.text(group), findsNothing);
     }
     await tap(tester, 'التقارير المالية');
