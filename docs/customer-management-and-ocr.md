@@ -4,10 +4,12 @@
 
 1. Apply the database migration from the repository root:
    `python -m alembic upgrade head`
-2. Set `GROQ_API_KEY` in the repository-root `.env` file. The backend reads
+2. Set `GEMINI_API_KEY` in the repository-root `.env` file. The backend reads
    that file through `backend/app/core/config.py`. Never put this key in Flutter
    or commit `.env`; `.env.example` contains placeholders only.
-3. Optionally set `GROQ_VISION_MODEL`; the default is `qwen/qwen3.8-27b`.
+3. Nothing else has to be chosen: documents are read by `gemini-3.5-flash-lite`,
+   which is set in `backend/app/services/customer_document_ocr_service.py`. The
+   same key serves the currency predictions.
 4. Ensure the backend process can write to
    `private_data/customer_document_images` and that the directory is excluded
    from public/static hosting and included in protected backups.
@@ -19,12 +21,13 @@ before retrying the migration.
 ## Privacy and review
 
 Selecting the extraction action asks the employee to confirm that the document
-image will be sent from the backend to the Groq API. Extraction is not called
+image will be sent from the backend to the Google Gemini API. Extraction is not called
 before that confirmation, and the image is not saved by the extraction
-endpoint. Verify Groq's current privacy and data-retention terms before sending
-identity documents. OCR fills only the Arabic full name,
-document number, country, and residence city printed in the document. It never
-uses place of birth as the residence city. The employee must review and confirm
+endpoint. Verify Google's current privacy and data-retention terms for the Gemini
+API before sending identity documents. OCR fills only the full name in Arabic and
+English, the document number, the country, and the residence city. The English
+name is transliterated from the Arabic one. It never uses place of birth as the
+residence city. A value with a confidence below 0.35 is left empty. The employee must review and confirm
 the returned data; extraction never creates a customer automatically.
 
 Document images submitted with a customer record are validated, normalized, and

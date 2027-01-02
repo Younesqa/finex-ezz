@@ -21,8 +21,6 @@ class Settings(BaseSettings):
     CUSTOMER_DOCUMENT_IMAGE_STORAGE_DIR: Path = (
         PROJECT_ROOT / "private_data" / "customer_document_images"
     )
-    GROQ_API_KEY: str | None = None
-    GROQ_VISION_MODEL: str = "llama-3.2-90b-vision-preview"
     GEMINI_API_KEY: str | None = None
     GEMINI_PREDICTION_MODEL: str = "gemini-3.5-flash-lite"
     IDEMPOTENCY_ENCRYPTION_KEY: str | None = None

@@ -70,7 +70,6 @@ def pytest_configure(config):
         "FINEX_ENVIRONMENT": "development",
         "IDEMPOTENCY_ENCRYPTION_KEY": "",
         "GEMINI_API_KEY": "",
-        "GROQ_API_KEY": "",
         "EMPLOYEE_ID_IMAGE_STORAGE_DIR": str(Path(_FOLDER) / "employee"),
         "CUSTOMER_DOCUMENT_IMAGE_STORAGE_DIR": str(Path(_FOLDER) / "customer"),
     })
