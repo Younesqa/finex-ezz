@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import 'app_theme.dart';
-import 'attendance_qr_display_screen.dart';
 import 'dashboards/manager_dashboard.dart';
 import 'dashboards/employee_dashboard.dart';
 import 'change_password_screen.dart';
@@ -402,7 +401,6 @@ class _LoginScreenState extends State<LoginScreen> {
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.white54, fontSize: 12),
                   ),
-                  const AttendanceDisplayEntry(),
                 ],
               ),
             ),

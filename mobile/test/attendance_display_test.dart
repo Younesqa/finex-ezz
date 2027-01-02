@@ -277,22 +277,6 @@ void main() {
       expect(find.textContaining('غير مسجل كشاشة عرض'), findsOneWidget);
       expect(server.requests, isEmpty);
     });
-
-    testWidgets('the sign-in screen offers the code on registered devices', (
-      tester,
-    ) async {
-      Widget entry() => MaterialApp(
-        home: AttendanceDisplayEntry(key: UniqueKey(), store: store),
-      );
-      await tester.pumpWidget(entry());
-      await tester.pump();
-      expect(find.text('عرض رمز الحضور'), findsNothing);
-
-      await store.save(_credential);
-      await tester.pumpWidget(entry());
-      await tester.pump();
-      expect(find.text('عرض رمز الحضور'), findsOneWidget);
-    });
   });
 
   group('device management', () {
