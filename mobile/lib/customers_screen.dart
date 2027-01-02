@@ -15,6 +15,7 @@ import 'phone_number_field.dart';
 import 'services/customer_service.dart';
 import 'session_context.dart';
 import 'services/api_errors.dart';
+import 'work_sectors.dart';
 
 Widget _customerPage(
   BuildContext context, {
@@ -489,7 +490,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
   final _street = TextEditingController();
   final _city = TextEditingController();
   final _country = TextEditingController(text: 'فلسطين');
-  final _workSector = TextEditingController();
+  String _workSector = ''; // empty: not chosen
   final _profession = TextEditingController();
   final _notes = TextEditingController();
   final _picker = ImagePicker();
@@ -517,7 +518,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     _street.text = customer.street ?? '';
     _city.text = customer.city ?? '';
     _country.text = customer.country ?? 'فلسطين';
-    _workSector.text = customer.workSector ?? '';
+    _workSector = customer.workSector?.trim() ?? '';
     _profession.text = customer.profession ?? '';
     _notes.text = customer.notes ?? '';
     _documentType = customer.documentType == 'passport'
@@ -537,13 +538,26 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       _street,
       _city,
       _country,
-      _workSector,
       _profession,
       _notes,
     ]) {
       controller.dispose();
     }
     super.dispose();
+  }
+
+  void _chooseSector(String? sector) {
+    if (sector == null) return;
+    setState(() {
+      // A profession that was typed stays; one of another sector does not.
+      final profession = _profession.text.trim();
+      if (workSectors.containsKey(sector) &&
+          !professionsOf(sector).contains(profession) &&
+          professionsOf(null).contains(profession)) {
+        _profession.clear();
+      }
+      _workSector = sector;
+    });
   }
 
   String? _validateArabicName(String? value) {
@@ -691,9 +705,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
         'street': _street.text.trim().isEmpty ? null : _street.text.trim(),
         'city': _city.text.trim().isEmpty ? null : _city.text.trim(),
         'country': _country.text.trim(),
-        'work_sector': _workSector.text.trim().isEmpty
-            ? null
-            : _workSector.text.trim(),
+        'work_sector': _workSector.isEmpty ? null : _workSector,
         'profession': _profession.text.trim().isEmpty
             ? null
             : _profession.text.trim(),
@@ -887,8 +899,44 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                 _customerField(context, _country, 'الدولة'),
                 _customerField(context, _city, 'مدينة السكن الحالية'),
                 _customerField(context, _street, 'الشارع'),
-                _customerField(context, _workSector, 'قطاع العمل'),
-                _customerField(context, _profession, 'المهنة / العمل'),
+                KeyedSubtree(
+                  key: const ValueKey('customer-work-sector'),
+                  child: _customerDropdown(context, 'قطاع العمل', _workSector, [
+                    for (final sector in {
+                      '',
+                      ...workSectors.keys,
+                      // Typed before there was a list.
+                      _workSector,
+                    })
+                      DropdownMenuItem(
+                        value: sector,
+                        child: Text(sector.isEmpty ? 'غير محدد' : sector),
+                      ),
+                  ], _chooseSector),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: DropdownMenu<String>(
+                    key: const ValueKey('customer-profession'),
+                    controller: _profession,
+                    // The keyboard opens on phones too: any text is accepted.
+                    requestFocusOnTap: true,
+                    enableFilter: true,
+                    // Otherwise "done" replaces the text by the entry found.
+                    enableSearch: false,
+                    expandedInsets: EdgeInsets.zero,
+                    menuHeight: 300,
+                    decorationBuilder: (context, _) => _decoration(
+                      context,
+                      'المهنة / العمل',
+                      Icons.edit_outlined,
+                    ).copyWith(helperText: 'اختر من القائمة أو اكتب المهنة'),
+                    dropdownMenuEntries: [
+                      for (final name in professionsOf(_workSector))
+                        DropdownMenuEntry(value: name, label: name),
+                    ],
+                  ),
+                ),
                 _customerDropdown(
                   context,
                   'تصنيف الزبون',
