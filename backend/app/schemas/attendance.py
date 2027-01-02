@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -129,6 +129,23 @@ class AttendanceScanResponse(BaseModel):
     attendance: AttendanceResponse
 
 
+class ClosingTime(BaseModel):
+    """Of the working day in the branch, in the time of Hebron. Null: there is none."""
+
+    closes_at: time | None
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("closes_at")
+    @classmethod
+    def whole_minutes(cls, value: time | None) -> time | None:
+        if value is not None and (value.second or value.microsecond or value.tzinfo):
+            raise ValueError("Hours and minutes only")
+        return value
+
+
 class AttendanceStatusResponse(BaseModel):
     open_session: AttendanceResponse | None
+    # When the open session ends by itself.
+    ends_at: datetime | None
     has_session_under_review: bool

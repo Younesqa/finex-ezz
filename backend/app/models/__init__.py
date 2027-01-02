@@ -7,6 +7,7 @@ from app.models.auth_session import AuthSession
 from app.models.exchange_rate import ExchangeRate
 from app.models.exchange_rate_history import ExchangeRateHistory
 from app.models.ai_prediction import AiPrediction
+from app.models.attendance_closing_time import AttendanceClosingTime
 from app.models.customer import Customer
 from app.models.beneficiary import Beneficiary
 from app.models.transaction import Transaction

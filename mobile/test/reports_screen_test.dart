@@ -7,6 +7,7 @@ import 'package:mobile/cashboxes_screen.dart';
 import 'package:mobile/directory_report_screen.dart';
 import 'package:mobile/employee_activity_screen.dart';
 import 'package:mobile/financial_statement_screen.dart';
+import 'package:mobile/payroll_screen.dart';
 import 'package:mobile/reports_screen.dart';
 import 'package:mobile/services/exchange_service.dart';
 import 'package:mobile/session_context.dart';
@@ -72,6 +73,7 @@ void main() {
     ('الموظفون والفروع', 'أسماء الموظفين', DirectoryReportScreen),
     ('الموظفون والفروع', 'عناوين المراكز والفروع', DirectoryReportScreen),
     ('الموظفون والفروع', 'حركات الموظفين', EmployeeActivityScreen),
+    ('الموظفون والفروع', 'رواتب الموظفين', PayrollScreen),
     ('الأرشيف والرقابة', 'سجل التدقيق', AuditLogsScreen),
     ('الأرشيف والرقابة', 'أرشيف جميع الحركات المالية', CashArchiveScreen),
   ];

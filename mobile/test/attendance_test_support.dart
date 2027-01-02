@@ -71,6 +71,9 @@ class FakeAttendanceBackend {
       jsonDecode(request.body) as Map<String, dynamic>,
   ];
 
+  /// When the open session ends by itself.
+  String? endsAt;
+
   http.Response _answer(http.Request request) {
     final failure = failures.isEmpty ? null : failures.removeAt(0);
     if (failure is http.Response) return failure;
@@ -78,6 +81,7 @@ class FakeAttendanceBackend {
       '/api/attendance/status' => jsonReply({
         'open_session': open ? sessionJson() : null,
         'has_session_under_review': underReview,
+        'ends_at': open ? endsAt : null,
       }),
       '/api/attendance/me' => jsonReply(history),
       '/api/attendance/scan' => _scan(request),

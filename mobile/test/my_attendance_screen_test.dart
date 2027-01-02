@@ -99,6 +99,16 @@ void main() {
   });
 
   group('my attendance', () {
+    testWidgets('says when the hours stop by themselves', (tester) async {
+      final backend = await FakeAttendanceBackend.signIn(open: true);
+      backend.endsAt = '2026-12-17T14:30:00Z';
+      await showScreen(
+        tester,
+        MyAttendanceScreen(attendanceService: backend.service),
+      );
+      expect(find.textContaining('عند ساعة الإغلاق 16:30'), findsOneWidget);
+    });
+
     testWidgets('shows the open session', (tester) async {
       final backend = await FakeAttendanceBackend.signIn(open: true);
       backend.history = [sessionJson()];

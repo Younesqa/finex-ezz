@@ -11,10 +11,11 @@ from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy import and_, func, inspect, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app.core.db_actor import act_as
+from app.models.attendance_closing_time import AttendanceClosingTime
 from app.models.attendance_event import AttendanceEvent
 from app.models.attendance_record import AttendanceRecord
 from app.models.branch import Branch
@@ -27,6 +28,8 @@ from app.services.attendance_qr_service import authentic_window, qr_window
 ATTENDANCE_TIMEZONE = ZoneInfo("Asia/Hebron")
 MIN_SCAN_INTERVAL = timedelta(minutes=2)
 MAX_SESSION = timedelta(hours=16)
+# A scan this soon after the closing time is a late check-out, not a new session.
+LATE_CHECK_OUT = timedelta(hours=3)
 
 
 class AttendanceConflict(Exception):
@@ -106,6 +109,69 @@ def _response(db: Session, attendance_id: int) -> dict:
     )[0]
 
 
+def _closing_after(moment: datetime, closes_at: time | None) -> datetime | None:
+    """The closing time that ends a session which began at [moment]. None if it comes only
+    after MAX_SESSION: a manager reviews such a session."""
+    if closes_at is None:
+        return None
+    local = _as_utc(moment).astimezone(ATTENDANCE_TIMEZONE)
+    day = local.date()
+    if local.time() >= closes_at:
+        day += timedelta(days=1)
+    end = datetime.combine(day, closes_at, tzinfo=ATTENDANCE_TIMEZONE).astimezone(
+        timezone.utc
+    )
+    return end if end - _as_utc(moment) <= MAX_SESSION else None
+
+
+def _has_closing_times(db: Session) -> bool:
+    """Attendance also works on a database without migration c2e8a6d4f917."""
+    return inspect(db.connection()).has_table(AttendanceClosingTime.__tablename__)
+
+
+def closing_time(db: Session, branch_id: int) -> time | None:
+    if not _has_closing_times(db):
+        return None
+    return db.scalar(
+        select(AttendanceClosingTime.closes_at).where(
+            AttendanceClosingTime.branch_id == branch_id
+        )
+    )
+
+
+def _end_at(record: AttendanceRecord, moment: datetime) -> None:
+    record.checked_out_at = moment
+    record.actual_hours = _hours_between(record.checked_in_at, moment)
+    record.status = "closed"
+
+
+def _settle(db: Session, *conditions) -> bool:
+    """End the open sessions whose closing time has passed, then flag the overdue ones.
+
+    Returns whether anything changed; the caller commits.
+    """
+    if not _has_closing_times(db):
+        return _flag_overdue(db, *conditions)
+    now = server_now()
+    ended = False
+    for record, closes_at in db.execute(
+        select(AttendanceRecord, AttendanceClosingTime.closes_at)
+        .join(
+            AttendanceClosingTime,
+            AttendanceClosingTime.branch_id == AttendanceRecord.branch_id,
+        )
+        .where(AttendanceRecord.status == "open", *conditions)
+        .with_for_update(of=AttendanceRecord, skip_locked=True)
+        .execution_options(populate_existing=True)
+    ).all():
+        end = _closing_after(record.checked_in_at, closes_at)
+        if end is not None and end <= now:
+            _end_at(record, end)
+            ended = True
+    db.flush()
+    return _flag_overdue(db, *conditions) or ended
+
+
 def _flag_overdue(db: Session, *conditions) -> bool:
     """Send open sessions of more than 16 hours to review. They are never closed here.
 
@@ -132,7 +198,7 @@ def _flag_overdue(db: Session, *conditions) -> bool:
 
 
 def flag_overdue_in_branch(db: Session, branch_id: int) -> None:
-    if _flag_overdue(db, AttendanceRecord.branch_id == branch_id):
+    if _settle(db, AttendanceRecord.branch_id == branch_id):
         db.commit()
 
 
@@ -189,14 +255,16 @@ def scan(
     ):
         raise AttendanceConflict("فرع الموظف غير نشط.")
 
-    record = db.scalar(
-        select(AttendanceRecord)
-        .where(
-            AttendanceRecord.user_id == user.user_id,
-            AttendanceRecord.status == "open",
+    record = _late_check_out(db, user, now)
+    if record is None:
+        record = db.scalar(
+            select(AttendanceRecord)
+            .where(
+                AttendanceRecord.user_id == user.user_id,
+                AttendanceRecord.status == "open",
+            )
+            .with_for_update()
         )
-        .with_for_update()
-    )
     if record is not None and now - _as_utc(record.checked_in_at) > MAX_SESSION:
         record.status = "needs_review"
         db.flush()
@@ -212,9 +280,8 @@ def scan(
         event_type = "check_out"
         if now <= _as_utc(record.checked_in_at):
             raise AttendanceConflict("وقت الانصراف يجب أن يأتي بعد وقت الحضور.")
-        record.checked_out_at = now
-        record.actual_hours = _hours_between(record.checked_in_at, now)
-        record.status = "closed"
+        if record.status == "open":
+            _end_at(record, now)
     db.flush()
 
     event = AttendanceEvent(
@@ -231,6 +298,38 @@ def scan(
     return _scan_result(db, event, replayed=False)
 
 
+def _late_check_out(
+    db: Session, user: User, now: datetime
+) -> AttendanceRecord | None:
+    """The session that ended by itself at the closing time shortly before this scan, if
+    the employee did not check out of it yet. The scan is kept; the hours stay."""
+    _settle(db, AttendanceRecord.user_id == user.user_id)
+    record = db.scalar(
+        select(AttendanceRecord)
+        .where(
+            AttendanceRecord.user_id == user.user_id,
+            AttendanceRecord.status != "needs_review",
+        )
+        .order_by(AttendanceRecord.checked_in_at.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    if record is None or record.status != "closed":
+        return None
+    end = _as_utc(record.checked_out_at)
+    by_itself = end == _closing_after(
+        record.checked_in_at, closing_time(db, record.branch_id)
+    )
+    if not by_itself or now - end > LATE_CHECK_OUT or db.scalar(
+        select(AttendanceEvent.event_id).where(
+            AttendanceEvent.attendance_record_id == record.attendance_id,
+            AttendanceEvent.event_type == "check_out",
+        )
+    ):
+        return None
+    return record
+
+
 def _scan_result(db: Session, event: AttendanceEvent, *, replayed: bool) -> dict:
     return {
         "event_type": event.event_type,
@@ -242,7 +341,7 @@ def _scan_result(db: Session, event: AttendanceEvent, *, replayed: bool) -> dict
 
 
 def current_status(db: Session, *, user_id: int) -> dict:
-    if _flag_overdue(db, AttendanceRecord.user_id == user_id):
+    if _settle(db, AttendanceRecord.user_id == user_id):
         db.commit()
     sessions = _responses(
         db,
@@ -253,6 +352,9 @@ def current_status(db: Session, *, user_id: int) -> dict:
     )
     return {
         "open_session": sessions[0] if sessions else None,
+        "ends_at": _closing_after(
+            sessions[0]["checked_in_at"], closing_time(db, sessions[0]["branch_id"])
+        ) if sessions else None,
         "has_session_under_review": _has_session_under_review(db, user_id),
     }
 
@@ -299,7 +401,7 @@ def _list(
 
 def list_own(db: Session, *, user_id: int, **page) -> list[dict]:
     own = AttendanceRecord.user_id == user_id
-    if _flag_overdue(db, own):
+    if _settle(db, own):
         db.commit()
     return _list(db, own, **page)
 
@@ -316,7 +418,7 @@ def list_branch(
     if branch_id is not None and branch_id != actor.branch_id:
         raise AttendanceForbidden("يمكنك عرض حضور فرعك فقط.")
     conditions = [AttendanceRecord.branch_id == actor.branch_id]
-    if _flag_overdue(db, *conditions):
+    if _settle(db, *conditions):
         db.commit()
     if user_id is not None:
         conditions.append(AttendanceRecord.user_id == user_id)
@@ -349,7 +451,7 @@ def _record_to_review(
         raise AttendanceForbidden("لا تملك صلاحية تنفيذ هذه العملية.")
     if manager.branch_id != branch_id:
         raise AttendanceNotFound
-    _flag_overdue(db, AttendanceRecord.attendance_id == attendance_id)
+    _settle(db, AttendanceRecord.attendance_id == attendance_id)
     return db.scalars(
         select(AttendanceRecord)
         .where(AttendanceRecord.attendance_id == attendance_id)
@@ -502,3 +604,113 @@ def correct_times(
     )
     db.commit()
     return _response(db, attendance_id)
+
+
+def set_closing_time(db: Session, *, actor: User, closes_at: time | None) -> time | None:
+    """The new time holds at once: a session that is open past it ends at it."""
+    # What the old time has ended already stays so.
+    _settle(db, AttendanceRecord.branch_id == actor.branch_id)
+    act_as(db, actor.user_id)
+    db.execute(
+        text("SELECT public.finex_api_set_closing_time(CAST(:closes_at AS time))"),
+        {"closes_at": closes_at},
+    )
+    db.commit()
+    return closing_time(db, actor.branch_id)
+
+
+def _pay(hours: Decimal, wage: Decimal) -> Decimal:
+    return (hours * wage).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def payroll(db: Session, *, actor: User, year: int, month: int | None) -> dict:
+    """What the hours in the manager's branch cost in a month or a year, until now.
+
+    Approved hours count as approved; the others as recorded, with the wage in force at the
+    check-in. An open session counts until now. One under review has no hours yet.
+    """
+    branch_id = actor.branch_id
+    if _settle(db, AttendanceRecord.branch_id == branch_id):
+        db.commit()
+    now = server_now()
+    first = date(year, month or 1, 1)
+    last = date(year + (month in (None, 12)), 1 if month in (None, 12) else month + 1, 1)
+    closes_at = closing_time(db, branch_id)
+
+    zero = Decimal("0.00")
+    people = {
+        user.user_id: {
+            "user_id": user.user_id,
+            "full_name": user.full_name,
+            "is_active": user.is_active,
+            "hourly_wage_ils": user.hourly_wage_ils if user.branch_id == branch_id else None,
+            "sessions": 0, "under_review": 0, "without_wage": 0, "is_working": False,
+            "approved_hours": zero, "pending_hours": zero,
+            "approved_pay": zero, "pending_pay": zero,
+        }
+        for user in db.scalars(
+            select(User).where(
+                or_(
+                    and_(User.branch_id == branch_id, User.role == "employee",
+                         User.is_active),
+                    User.user_id.in_(
+                        select(AttendanceRecord.user_id).where(
+                            AttendanceRecord.branch_id == branch_id,
+                            AttendanceRecord.checked_in_at >= _local_midnight(first),
+                            AttendanceRecord.checked_in_at < _local_midnight(last),
+                        )
+                    ),
+                )
+            ).order_by(User.full_name, User.user_id)
+        )
+    }
+    for record, _, wage in db.execute(
+        _record_query().where(
+            AttendanceRecord.branch_id == branch_id,
+            AttendanceRecord.checked_in_at >= _local_midnight(first),
+            AttendanceRecord.checked_in_at < _local_midnight(last),
+        )
+    ):
+        person = people.get(record.user_id)
+        if person is None:  # Scanned for the first time just now.
+            continue
+        person["sessions"] += 1
+        if record.status == "needs_review":
+            person["under_review"] += 1
+            continue
+        if record.approved_hours is not None:
+            person["approved_hours"] += record.approved_hours
+            if record.pay_amount is None:
+                person["without_wage"] += 1
+            else:
+                person["approved_pay"] += record.pay_amount
+            continue
+        hours = record.actual_hours
+        if record.status == "open":
+            person["is_working"] = True
+            # Skipped above if another request held it.
+            end = _closing_after(record.checked_in_at, closes_at)
+            until = min(now, end) if end else now
+            hours = max(_hours_between(record.checked_in_at, until), zero)
+        elif hours is None:
+            hours = _hours_between(record.checked_in_at, record.checked_out_at)
+        person["pending_hours"] += hours
+        if not wage:
+            person["without_wage"] += 1
+        else:
+            person["pending_pay"] += _pay(hours, wage)
+    employees = [
+        {**person, "total_pay": person["approved_pay"] + person["pending_pay"]}
+        for person in people.values()
+    ]
+    return {
+        "year": year,
+        "month": month,
+        "closes_at": closes_at,
+        "employees": employees,
+        **{
+            key: sum((person[key] for person in employees), zero)
+            for key in ("approved_hours", "pending_hours", "approved_pay", "pending_pay",
+                        "total_pay")
+        },
+    }

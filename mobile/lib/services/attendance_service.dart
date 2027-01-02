@@ -153,9 +153,13 @@ class AttendanceStatus {
   const AttendanceStatus({
     required this.openSession,
     required this.hasSessionUnderReview,
+    this.endsAt,
   });
 
   final AttendanceRecord? openSession;
+
+  /// When the open session ends by itself, if the branch has a closing time.
+  final DateTime? endsAt;
   final bool hasSessionUnderReview;
 
   factory AttendanceStatus.fromJson(Map<String, dynamic> json) {
@@ -171,6 +175,7 @@ class AttendanceStatus {
           ? null
           : AttendanceRecord.fromJson(open as Map<String, dynamic>),
       hasSessionUnderReview: underReview,
+      endsAt: _asDateTime(json['ends_at']),
     );
   }
 }
@@ -339,6 +344,27 @@ class AttendanceService {
 
   Uri _displayDevices([String path = '']) =>
       Uri.parse('${ApiConfig.attendanceEndpoint}/display-devices$path');
+
+  /// When open sessions of the manager's branch end, like "16:30" in the time
+  /// of Hebron. Null: only a scan ends them.
+  Future<String?> getClosingTime() =>
+      _request(() => _apiClient.get(_closingTime), _closingTimeOf);
+
+  Future<String?> setClosingTime(String? closesAt) => _request(
+    () => _apiClient.put(
+      _closingTime,
+      headers: _jsonHeaders,
+      body: jsonEncode({'closes_at': closesAt}),
+    ),
+    _closingTimeOf,
+  );
+
+  static final _closingTime = Uri.parse(
+    '${ApiConfig.attendanceEndpoint}/closing-time',
+  );
+
+  static String? _closingTimeOf(dynamic body) =>
+      ((body as Map<String, dynamic>)['closes_at'] as String?)?.substring(0, 5);
 
   /// All the signed-in employee's records of the period, newest first. Sessions
   /// without a check-out are included whatever the dates.

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show MaxLengthEnforcement;
 import 'app_theme.dart';
 import 'attendance_display_devices_screen.dart';
 import 'hebron_time.dart';
+import 'closing_time_card.dart';
 import 'services/attendance_service.dart';
 import 'session_context.dart';
 
@@ -461,6 +462,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 icon: const Icon(Icons.qr_code_2),
                 label: const Text('أجهزة عرض رمز الحضور'),
               ),
+              ClosingTimeCard(service: _service, onChanged: _load),
               const SizedBox(height: 10),
               OutlinedButton.icon(
                 onPressed: _pickPeriod,

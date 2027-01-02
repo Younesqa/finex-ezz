@@ -29,6 +29,7 @@ from app.schemas.attendance import (
     AttendanceScanResponse,
     AttendanceStatus,
     AttendanceStatusResponse,
+    ClosingTime,
     DisplayDeviceCreate,
     DisplayDeviceCreated,
     DisplayDeviceResponse,
@@ -215,6 +216,29 @@ def list_attendance(
             status=attendance_status,
             **page,
         )
+
+
+@router.get("/closing-time", response_model=ClosingTime)
+def get_closing_time(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_manager),
+):
+    return {"closes_at": service.closing_time(db, current_user.branch_id)}
+
+
+@router.put("/closing-time", response_model=ClosingTime)
+def set_closing_time(
+    payload: ClosingTime,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_manager),
+):
+    """Of the manager's own branch. Open sessions end at it by themselves."""
+    with _http_errors():
+        return {
+            "closes_at": service.set_closing_time(
+                db, actor=current_user, closes_at=payload.closes_at
+            )
+        }
 
 
 @router.patch("/{attendance_id}/approval", response_model=AttendanceResponse)

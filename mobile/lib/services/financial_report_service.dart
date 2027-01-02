@@ -58,6 +58,52 @@ class IncomeStatement {
   final String totalRevenue, totalExpenses, netResult;
 }
 
+/// What the hours of a month or a year cost. All amounts are in ILS.
+class Payroll {
+  Payroll.fromJson(Map<String, dynamic> json)
+    : approvedPay = _amount(json['approved_pay']),
+      pendingPay = _amount(json['pending_pay']),
+      totalPay = _amount(json['total_pay']),
+      employees = [
+        for (final item in json['employees'] as List)
+          EmployeePayroll.fromJson(Map<String, dynamic>.from(item as Map)),
+      ];
+
+  /// Pending is what no manager has approved yet.
+  final String approvedPay, pendingPay, totalPay;
+  final List<EmployeePayroll> employees;
+}
+
+class EmployeePayroll {
+  EmployeePayroll.fromJson(Map<String, dynamic> json)
+    : userId = json['user_id'] as int,
+      name = json['full_name'] as String,
+      isActive = json['is_active'] as bool,
+      hourlyWage = json['hourly_wage_ils'] == null
+          ? null
+          : _amount(json['hourly_wage_ils']),
+      sessions = json['sessions'] as int,
+      underReview = json['under_review'] as int,
+      withoutWage = json['without_wage'] as int,
+      isWorking = json['is_working'] as bool,
+      approvedHours = _amount(json['approved_hours']),
+      pendingHours = _amount(json['pending_hours']),
+      approvedPay = _amount(json['approved_pay']),
+      pendingPay = _amount(json['pending_pay']),
+      totalPay = _amount(json['total_pay']);
+
+  final int userId, sessions;
+  final String name;
+  final bool isActive, isWorking;
+
+  /// The wage of today; null for somebody who works in another branch now.
+  final String? hourlyWage;
+
+  /// Sessions that are not in the sums: without a check-out, or without a wage.
+  final int underReview, withoutWage;
+  final String approvedHours, pendingHours, approvedPay, pendingPay, totalPay;
+}
+
 /// What one employee did in the branch in a period.
 class EmployeeActivity {
   EmployeeActivity.fromJson(Map<String, dynamic> json)
@@ -136,6 +182,13 @@ class FinancialReportService {
         'created_from': from.toUtc().toIso8601String(),
         'created_to': to.toUtc().toIso8601String(),
       }, IncomeStatement.fromJson);
+
+  /// Of the manager's branch in a month or, without [month], a year.
+  Future<Payroll> payroll(int year, int? month) => _get(
+    ApiConfig.payrollEndpoint,
+    {'year': '$year', if (month != null) 'month': '$month'},
+    Payroll.fromJson,
+  );
 
   /// Of every employee, from [from] and before [to]. Only for managers.
   Future<List<EmployeeActivity>> employeeActivity(DateTime from, DateTime to) =>

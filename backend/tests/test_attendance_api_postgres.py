@@ -420,7 +420,8 @@ def test_forgotten_session_needs_review_and_does_not_block(world, seen_first):
     world.now += 16 * HOUR + timedelta(seconds=1)
     if seen_first:
         status = world.call("GET", "/status", world.employee).json()
-        assert status == {"open_session": None, "has_session_under_review": True}
+        assert status == {
+            "open_session": None, "ends_at": None, "has_session_under_review": True}
     new = world.scan(world.employee).json()
     assert (new["event_type"], new["has_session_under_review"]) == ("check_in", True)
     record = world.row(old)

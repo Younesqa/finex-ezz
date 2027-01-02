@@ -30,6 +30,9 @@ class FakeBranch {
   }
 
   http.Response _answer(http.Request request) {
+    if (request.url.path.endsWith('/closing-time')) {
+      return jsonReply({'closes_at': null});
+    }
     final failure = failures.isEmpty ? null : failures.removeAt(0);
     if (failure is http.Response) return failure;
     final http.Response response;
@@ -111,7 +114,9 @@ void main() {
     ]);
     await branch.show(tester);
 
-    final request = branch.api.requests.single;
+    final request = branch.api.requests.singleWhere(
+      (request) => !request.url.path.endsWith('/closing-time'),
+    );
     expect(request.url.path, '/api/attendance');
     expect(request.url.queryParameters.keys, {'from', 'to', 'skip', 'limit'});
     expect(find.text('الفرع: الخليل'), findsOneWidget);

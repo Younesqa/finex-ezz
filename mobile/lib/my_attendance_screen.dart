@@ -111,7 +111,9 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
     return open == null
         ? 'لا يوجد دوام مفتوح حالياً. المسح التالي يسجّل الدخول.'
         : 'بدأ دوامك في ${formatHebronDateTime(open.checkedInAt)} '
-              'في الفرع ${open.branchId}. المسح التالي يسجّل الانصراف.';
+              'في الفرع ${open.branchId}. المسح التالي يسجّل الانصراف.'
+              '${status.endsAt == null ? '' : ' ويتوقف احتساب الساعات تلقائياً '
+                        'عند ساعة الإغلاق ${formatHebronTime(status.endsAt!)}.'}';
   }
 
   Widget _recordCard(AttendanceRecord record) {

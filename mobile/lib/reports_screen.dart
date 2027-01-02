@@ -7,6 +7,7 @@ import 'cashboxes_screen.dart';
 import 'directory_report_screen.dart';
 import 'employee_activity_screen.dart';
 import 'financial_statement_screen.dart';
+import 'payroll_screen.dart';
 import 'services/exchange_service.dart';
 import 'services/financial_report_service.dart';
 import 'session_context.dart';
@@ -78,6 +79,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
         _Report(
           'حركات الموظفين',
           () => EmployeeActivityScreen(service: widget.financialService),
+        ),
+        _Report(
+          'رواتب الموظفين',
+          () => PayrollScreen(service: widget.financialService),
         ),
       ]),
       _ReportGroup('الأرشيف والرقابة', Icons.fact_check_outlined, [

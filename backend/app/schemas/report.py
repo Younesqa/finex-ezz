@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, time
 from decimal import Decimal
 
 from pydantic import BaseModel
@@ -68,3 +68,33 @@ class IncomeStatement(BaseModel):
     total_revenue: Decimal
     total_expenses: Decimal
     net_result: Decimal
+
+
+class PayrollSums(BaseModel):
+    """In ILS. Pending are the hours that no manager approved yet."""
+
+    approved_hours: Decimal
+    pending_hours: Decimal
+    approved_pay: Decimal
+    pending_pay: Decimal
+    total_pay: Decimal
+
+
+class EmployeePayroll(PayrollSums):
+    user_id: int
+    full_name: str
+    is_active: bool
+    # The wage of today. Null for somebody who works in another branch now.
+    hourly_wage_ils: Decimal | None
+    sessions: int
+    # Sessions without a check-out, and hours without a wage: not in the sums.
+    under_review: int
+    without_wage: int
+    is_working: bool
+
+
+class Payroll(PayrollSums):
+    year: int
+    month: int | None
+    closes_at: time | None
+    employees: list[EmployeePayroll]
