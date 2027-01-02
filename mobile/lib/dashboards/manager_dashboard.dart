@@ -35,7 +35,7 @@ import '../notifications_panel.dart';
 import '../database_modules_screen.dart';
 import '../settings_screen.dart';
 import '../reports_screen.dart';
-import '../services/transfer_service.dart' show TransferService, TransferView;
+import '../services/transfer_service.dart' show TransferService;
 import '../services/vault_service.dart' show VaultService;
 import '../services/cashbox_closing_service.dart' show CashboxClosingService;
 import '../today_transfers_card.dart';
