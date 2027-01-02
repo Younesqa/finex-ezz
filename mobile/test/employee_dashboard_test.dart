@@ -223,6 +223,20 @@ void main() {
     }
   });
 
+  testWidgets('the rates table reads from right to left', (tester) async {
+    signIn(manager: true);
+    await tester.pumpWidget(const MaterialApp(home: ManagerDashboard()));
+    await _settle(tester);
+
+    double x(String label) =>
+        tester.getCenter(find.text(label, skipOffstage: false).first).dx;
+    final columns = [x('زوج العملات'), x('شراء'), x('بيع'), x('التوقع')];
+    expect(columns, [...columns]..sort((a, b) => b.compareTo(a)));
+    // The rows follow their heading.
+    final pair = find.textContaining(' / ', skipOffstage: false).first;
+    expect(tester.getCenter(pair).dx, greaterThan(x('شراء')));
+  });
+
   testWidgets('a manager opens the attendance from the quick actions', (
     tester,
   ) async {

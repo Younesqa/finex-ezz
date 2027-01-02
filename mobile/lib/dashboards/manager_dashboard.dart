@@ -821,63 +821,67 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
             Card(
               color: context.colors.surface,
               elevation: 3,
-              child: Column(
-                children: [
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          flex: 3,
-                          child: Text(
-                            'زوج العملات',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: context.colors.ink,
+              child: Directionality(
+                // The pair on the right, then buying, selling and the prediction.
+                textDirection: TextDirection.rtl,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: Text(
+                              'زوج العملات',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: context.colors.ink,
+                              ),
                             ),
                           ),
-                        ),
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            'شراء',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: context.colors.ink,
+                          Expanded(
+                            flex: 2,
+                            child: Text(
+                              'شراء',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: context.colors.ink,
+                              ),
                             ),
                           ),
-                        ),
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            'بيع',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: context.colors.ink,
+                          Expanded(
+                            flex: 2,
+                            child: Text(
+                              'بيع',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: context.colors.ink,
+                              ),
                             ),
                           ),
-                        ),
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            'التوقع',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: context.colors.ink,
+                          Expanded(
+                            flex: 2,
+                            child: Text(
+                              'التوقع',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: context.colors.ink,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  for (final pair in exchangeRatePairs) ...[
-                    const Divider(height: 1),
-                    rateRow(pair, currentRates[pair]),
+                    for (final pair in exchangeRatePairs) ...[
+                      const Divider(height: 1),
+                      rateRow(pair, currentRates[pair]),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
 
