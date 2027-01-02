@@ -30,13 +30,14 @@ _POSTGRES_FILES = {"test_auth_session_concurrency", "test_customers_api", "test_
 
 
 # The PostgreSQL tests share one database, and some depend on what is not in it yet. Migrations
-# refuse to be taken back once there are collected transfers, vouchers or opening balances,
+# refuse to be taken back once there are expenses, vouchers or opening balances,
 # and the sign-in limits count the events of the last minutes. So these files go first, in
 # this order, on a newly built database (setup_test_db.py).
 _FIRST = ("test_without_push_postgres",             # works on a copy and leaves nothing
           "test_attendance",                        # all of them: go back the furthest
           "test_row_security_migration_postgres",
-          "test_notifications_postgres")
+          "test_notifications_postgres",
+          "test_customer_rules_migration_postgres")
 
 
 def _place(item) -> int:
