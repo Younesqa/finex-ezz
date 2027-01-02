@@ -4,7 +4,8 @@ of cash vouchers.
 The rules are in finex_api_pay_expense() and finex_api_list_vouchers() of migration
 b8e3f1a6c924, in finex_api_void_expense() of c7a5d2e8f413, and in
 finex_api_post_customer_voucher() and finex_api_customer_account() of e2c8b5f7a936, and for
-opening balances in f7d3a9c1e584, and between customers in d2a7f4c8e159. All take the actor only with the proof.
+opening balances in f7d3a9c1e584, and between customers in d2a7f4c8e159,
+and for the capital of a branch in a7e2b9d5c413. All take the actor only with the proof.
 """
 
 from datetime import datetime
@@ -64,6 +65,12 @@ _VOID_OPENING = text("""
 """)
 _OPENINGS = text("""
     SELECT * FROM public.finex_api_list_opening_balances(:actor_id, :entry_id, :skip, :limit)
+""")
+_CAPITAL = text("""
+    SELECT * FROM public.finex_api_capital(:actor_id, :entry_id, :skip, :limit)
+""")
+_VOID_CAPITAL = text("""
+    SELECT public.finex_api_void_capital(:actor_id, :entry_id, :reason)
 """)
 _LIST = text("""
     SELECT * FROM public.finex_api_list_vouchers(
@@ -177,6 +184,35 @@ def post_opening_balance(db: Session, *, actor_id: int, data: OpeningBalanceCrea
 def void_opening_balance(db: Session, *, actor_id: int, entry_id: int, reason: str) -> dict:
     """Repeating it with the same reason changes nothing and gives the same answer."""
     return _change_opening(db, _VOID_OPENING, actor_id, entry_id=entry_id, reason=reason)
+
+
+def capital(db: Session, *, actor_id: int, skip: int, limit: int) -> dict:
+    try:
+        act_as(db, actor_id)
+        return _capital(db, actor_id, skip=skip, limit=limit)
+    except DBAPIError as error:
+        raise _translated(db, error) from error
+
+
+def void_capital(db: Session, *, actor_id: int, entry_id: int, reason: str) -> dict:
+    """Repeating it with the same reason changes nothing and gives the same answer."""
+    try:
+        act_as(db, actor_id)
+        db.execute(_VOID_CAPITAL, {
+            "actor_id": actor_id, "entry_id": entry_id, "reason": reason})
+        deposit = _capital(db, actor_id, entry_id=entry_id)["deposits"][0]
+        db.commit()
+    except DBAPIError as error:
+        raise _translated(db, error) from error
+    except Exception:
+        db.rollback()
+        raise
+    return deposit
+
+
+def _capital(db: Session, actor_id: int, **filters) -> dict:
+    values = {"entry_id": None, "skip": 0, "limit": 1, **filters}
+    return db.execute(_CAPITAL, {"actor_id": actor_id, **values}).mappings().one()
 
 
 def _change_opening(db: Session, statement, actor_id: int, **values) -> dict:

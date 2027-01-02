@@ -55,6 +55,7 @@ class ApiConfig {
       '$baseUrl/api/customer-accounts';
   static const String customerTransfersEndpoint =
       '$baseUrl/api/customer-transfers';
+  static const String capitalEndpoint = '$baseUrl/api/capital';
   static const String openingBalancesEndpoint =
       '$baseUrl/api/opening-balances';
   static const String vouchersEndpoint = '$baseUrl/api/vouchers';

@@ -356,6 +356,7 @@ void main() {
     expect(find.text('قيد الإنشاء'), findsNothing);
     expect(find.text('سند قيد بين زبونين'), findsOneWidget);
     expect(find.text('الأرصدة الافتتاحية'), findsOneWidget);
+    expect(find.text('رأس مال الفرع'), findsOneWidget);
     await tester.tap(find.text('قائمة السندات'));
     await tester.pumpAndSettle();
     expect(find.byType(VouchersScreen), findsOneWidget);
@@ -368,6 +369,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await menu();
     expect(find.text('الأرصدة الافتتاحية'), findsNothing);
+    expect(find.text('رأس مال الفرع'), findsNothing);
     expect(find.text('دفع مصاريف من الصندوق'), findsOneWidget);
   });
 }

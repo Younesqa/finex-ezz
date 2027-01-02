@@ -74,6 +74,7 @@ const voucherKinds = {
   'closing_difference': 'فرق إغلاق صندوق',
   'customer_transfer': 'سند قيد بين زبونين',
   'customer_transfer_void': 'إلغاء سند قيد',
+  'capital_void': 'إلغاء إيداع رأس مال',
 };
 
 /// A posted entry; one without [movements] moved no cash. Amounts stay
@@ -163,6 +164,45 @@ class OpeningBalance {
   String get title => isCashbox ? 'صندوق $name' : 'الزبون $name';
   String get amountText =>
       isCashbox ? '${balance.amount} ${balance.currency}' : balance.label;
+}
+
+/// What the owner put into the branch.
+class Capital {
+  Capital.fromJson(Map<String, dynamic> json)
+    : totals = [
+        for (final item in json['totals'] as List)
+          '${trimDecimal((item as Map)['amount'] as String)} '
+              '${item['currency_code']}',
+      ],
+      deposits = [
+        for (final item in json['deposits'] as List)
+          CapitalDeposit.fromJson(_map(item)),
+      ];
+
+  /// In every currency, without the voided deposits.
+  final List<String> totals;
+
+  /// One page, newest first, also the voided ones.
+  final List<CapitalDeposit> deposits;
+}
+
+class CapitalDeposit {
+  CapitalDeposit.fromJson(Map<String, dynamic> json)
+    : id = json['entry_id'] as int,
+      place = json['cashbox_owner'] == null
+          ? 'خزنة الفرع'
+          : 'صندوق ${json['cashbox_owner']}',
+      amount =
+          '${trimDecimal(json['amount'] as String)} ${json['currency_code']}',
+      notes = json['notes'] as String?,
+      createdAt = DateTime.parse(json['created_at'] as String),
+      performedBy = json['performed_by'] as String,
+      voidReason = json['void_reason'] as String?;
+
+  final int id;
+  final String place, amount, performedBy;
+  final String? notes, voidReason;
+  final DateTime createdAt;
 }
 
 /// The balance of a customer in one currency.
@@ -288,6 +328,22 @@ class VoucherService {
       body: {'reason': reason},
     ),
     (data) => Voucher.fromJson(_map(data)),
+  );
+
+  /// Only for managers, of the own branch.
+  Future<Capital> capital({int skip = 0}) => _read(
+    Uri.parse(ApiConfig.capitalEndpoint)
+        .replace(queryParameters: {'skip': '$skip', 'limit': '$pageSize'}),
+    (data) => Capital.fromJson(_map(data)),
+  );
+
+  /// As [voidExpense]: the cash leaves the cashbox that received it.
+  Future<CapitalDeposit> voidCapital(int id, String reason) => _answer(
+    () => _api.post(
+      Uri.parse('${ApiConfig.capitalEndpoint}/$id/void'),
+      body: {'reason': reason},
+    ),
+    (data) => CapitalDeposit.fromJson(_map(data)),
   );
 
   Future<List<OpeningBalance>> openingBalances({int skip = 0}) => _read(

@@ -8,6 +8,7 @@ VoucherKind = Literal[
     "expense", "tax", "capital", "exchange", "transfer_collect", "transfer_payout",
     "customer_voucher", "expense_void", "opening_balance", "opening_void", "vault",
     "closing_difference", "customer_transfer", "customer_transfer_void",
+    "capital_void",
 ]
 
 CustomerVoucherPurpose = Literal[
@@ -149,6 +150,31 @@ class OpeningBalance(BaseModel):
     created_at: datetime
     performed_by: str
     void_reason: str | None
+
+
+class CapitalTotal(BaseModel):
+    currency_code: str
+    amount: Decimal
+
+
+class CapitalDeposit(BaseModel):
+    entry_id: int
+    # None: the vault of the branch.
+    cashbox_owner: str | None
+    currency_code: str
+    amount: Decimal
+    notes: str | None
+    created_at: datetime
+    performed_by: str
+    void_reason: str | None
+
+
+class Capital(BaseModel):
+    """What the owner put into the branch, without the voided deposits, and one page of the
+    deposits, newest first, also the voided ones."""
+
+    totals: list[CapitalTotal]
+    deposits: list[CapitalDeposit]
 
 
 class ExpenseVoid(BaseModel):

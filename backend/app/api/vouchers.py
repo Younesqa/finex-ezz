@@ -11,6 +11,8 @@ from app.core.permissions import require_manager, require_permission
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.voucher import (
+    Capital,
+    CapitalDeposit,
     CustomerAccount,
     CustomerTransferCreate,
     CustomerVoucherCreate,
@@ -176,6 +178,30 @@ def void_opening_balance(
     current_user: User = Depends(require_manager),
 ):
     return service.void_opening_balance(
+        db, actor_id=current_user.user_id, entry_id=entry_id, reason=payload.reason
+    )
+
+
+@router.get("/capital", response_model=Capital)
+def get_capital(
+    skip: int = Query(default=0, ge=0, le=2**31 - 1),
+    limit: int = Query(default=50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_manager),
+):
+    """Of the own branch. /cashboxes/deposits/owner-capital records it."""
+    return service.capital(db, actor_id=current_user.user_id, skip=skip, limit=limit)
+
+
+@router.post("/capital/{entry_id}/void", response_model=CapitalDeposit)
+def void_capital(
+    payload: ExpenseVoid,
+    entry_id: int = Path(gt=0, le=2**63 - 1),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_manager),
+):
+    """The cash leaves the cashbox that received it, if it is still there."""
+    return service.void_capital(
         db, actor_id=current_user.user_id, entry_id=entry_id, reason=payload.reason
     )
 

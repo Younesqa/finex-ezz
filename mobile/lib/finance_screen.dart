@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
+import 'capital_screen.dart';
 import 'customer_account_screen.dart';
 import 'customer_transfer_screen.dart';
 import 'customer_voucher_screen.dart';
@@ -79,12 +80,18 @@ class FinanceScreen extends StatelessWidget {
               CustomerAccountScreen(service: service),
             ),
             // The server lets only managers record them.
-            if (FinExSession.isManager)
+            if (FinExSession.isManager) ...[
+              entry(
+                'رأس مال الفرع',
+                Icons.savings_outlined,
+                CapitalScreen(service: service),
+              ),
               entry(
                 'الأرصدة الافتتاحية',
                 Icons.lock_open_outlined,
                 OpeningBalancesScreen(service: service),
               ),
+            ],
           ],
         ),
       ),
