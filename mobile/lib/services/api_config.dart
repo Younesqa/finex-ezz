@@ -64,5 +64,7 @@ class ApiConfig {
   static const String vouchersEndpoint = '$baseUrl/api/vouchers';
   static const String exchangesEndpoint = '$baseUrl/exchanges';
   static const String exchangeRatesEndpoint = '$baseUrl/exchange-rates';
+  static const String currencyPredictionsEndpoint =
+      '$baseUrl/currency-predictions';
   static const String valuationRatesEndpoint = '$baseUrl/valuation-rates';
 }

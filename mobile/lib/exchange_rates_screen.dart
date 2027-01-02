@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -28,6 +30,7 @@ class _ExchangeRatesScreenState extends State<ExchangeRatesScreen> {
   void initState() {
     super.initState();
     refresh();
+    unawaited(CurrencyPredictionsStore.refresh());
   }
 
   Map<String, ExchangeRate> get rates => options?.rates ?? const {};

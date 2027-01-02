@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_theme.dart';
@@ -38,6 +40,7 @@ import '../services/vault_service.dart' show VaultService;
 import '../services/cashbox_closing_service.dart' show CashboxClosingService;
 import '../today_transfers_card.dart';
 import '../currency_predictions_screen.dart';
+import '../prediction_mark.dart';
 import '../services/cashbox_service.dart';
 import '../services/notification_service.dart';
 import '../services/payout_authorization_service.dart';
@@ -295,6 +298,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   }
 
   Future<void> refreshRates() async {
+    unawaited(CurrencyPredictionsStore.refresh());
     final loaded = await ExchangeRatesStore.load();
     if (mounted) setState(() => currentRates = loaded);
   }
@@ -1056,17 +1060,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                 if (p == null) {
                   return const Text('—', textAlign: TextAlign.center);
                 }
-                final icon = p.direction == 'up'
-                    ? Icons.arrow_upward
-                    : p.direction == 'down'
-                    ? Icons.arrow_downward
-                    : Icons.trending_flat;
-                final color = p.direction == 'up'
-                    ? context.colors.success
-                    : p.direction == 'down'
-                    ? context.colors.danger
-                    : context.colors.neutral;
-                return Icon(icon, color: color, size: 20);
+                return PredictionMark(p.direction);
               },
             ),
           ),

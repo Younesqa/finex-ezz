@@ -1,4 +1,6 @@
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'transfers_menu.dart';
 import 'outgoing_transfer_screen.dart';
@@ -82,6 +84,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> refreshRates() async {
+    unawaited(CurrencyPredictionsStore.refresh());
     final loaded = await ExchangeRatesStore.load();
     if (mounted) setState(() => currentRates = loaded);
   }

@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str | None = None
     GROQ_VISION_MODEL: str = "llama-3.2-90b-vision-preview"
     GEMINI_API_KEY: str | None = None
+    GEMINI_PREDICTION_MODEL: str = "gemini-3.5-flash-lite"
     IDEMPOTENCY_ENCRYPTION_KEY: str | None = None
     # "production" turns the checks below on and the API documentation off.
     FINEX_ENVIRONMENT: Literal["development", "production"] = "development"

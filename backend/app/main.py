@@ -15,6 +15,7 @@ from app.core.startup import check_database_account
 from app.db.session import get_db
 from app.services.push_service import PushNotInstalled
 from app.api.exchange_rates import router as exchange_rates_router
+from app.api.currency_predictions import router as currency_predictions_router
 from app.api.exchanges import router as exchanges_router
 from app.api.payout_authorizations import router as payout_authorizations_router
 from app.api.transfers import router as transfers_router
@@ -65,6 +66,7 @@ app.include_router(cashboxes_router)
 app.include_router(customers_router)
 app.include_router(customers_router, prefix="/api")
 app.include_router(exchange_rates_router)
+app.include_router(currency_predictions_router)
 app.include_router(exchanges_router)
 app.include_router(transfers_router)
 app.include_router(payout_authorizations_router)
