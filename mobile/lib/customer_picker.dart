@@ -4,11 +4,17 @@ import 'package:flutter/material.dart';
 
 import 'services/customer_service.dart';
 
-/// Finds an active customer of the own branch; pops the chosen one.
+/// Finds a customer of the own branch; pops the chosen one. Disabled customers
+/// are offered only for reading ([includeInactive]).
 class CustomerPicker extends StatefulWidget {
-  const CustomerPicker({super.key, required this.service});
+  const CustomerPicker({
+    super.key,
+    required this.service,
+    this.includeInactive = false,
+  });
 
   final CustomerService service;
+  final bool includeInactive;
 
   @override
   State<CustomerPicker> createState() => _CustomerPickerState();
@@ -39,7 +45,7 @@ class _CustomerPickerState extends State<CustomerPicker> {
     try {
       found = await widget.service.getCustomers(
         search: text.trim(),
-        isActive: true,
+        isActive: widget.includeInactive ? null : true,
       );
     } catch (_) {
       error = 'تعذر تحميل الزبائن.';
@@ -87,9 +93,8 @@ class _CustomerPickerState extends State<CustomerPicker> {
                         for (final item in customers)
                           ListTile(
                             title: Text(
-                              item.fullNameAr ??
-                                  item.fullNameEn ??
-                                  '#${item.customerId}',
+                              '${item.fullNameAr ?? item.fullNameEn ?? '#${item.customerId}'}'
+                              '${item.isActive ? '' : ' (معطّل)'}',
                             ),
                             subtitle: Text(item.phone ?? ''),
                             onTap: () => Navigator.pop(context, item),

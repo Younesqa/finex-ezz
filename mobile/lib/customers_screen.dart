@@ -196,7 +196,12 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
   bool _loadingMore = false;
   bool _hasMore = false;
   String? _error;
-  bool? _activeFilter = true;
+
+  /// All at first, so that a disabled customer stays in sight.
+  bool? _activeFilter;
+
+  /// Customers whose state is being changed.
+  final _changing = <int>{};
 
   @override
   void initState() {
@@ -270,11 +275,45 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
   }
 
   Future<void> _toggleActive(CustomerModel customer, bool isActive) async {
+    final id = customer.customerId, name = customer.fullNameAr ?? '#$id';
+    if (!isActive) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('تعطيل الزبون'),
+          content: Text(
+            'لن يمكن تنفيذ عمليات جديدة للزبون $name. تبقى بياناته وحساباته '
+            'محفوظة، ويمكن إعادة تنشيطه في أي وقت.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('رجوع'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('تعطيل'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    setState(() => _changing.add(id));
     try {
-      await _service.updateCustomerStatus(customer.customerId, isActive);
-      await _loadCustomers();
+      final updated = await _service.updateCustomerStatus(id, isActive);
+      if (!mounted) return;
+      // It stays where it is, whatever the filter, to be changed back.
+      setState(
+        () => _customers = [
+          for (final item in _customers) item.customerId == id ? updated : item,
+        ],
+      );
+      _showMessage(isActive ? 'أُعيد تنشيط $name.' : 'عُطّل $name ولم يُحذف.');
     } catch (error) {
       if (mounted) _showMessage(errorMessage(error));
+    } finally {
+      if (mounted) setState(() => _changing.remove(id));
     }
   }
 
@@ -384,7 +423,13 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
                             Icons.person_outline,
                             color: context.colors.ink,
                           ),
-                          title: Text(customer.fullNameAr ?? 'بلا اسم'),
+                          title: Text(
+                            '${customer.fullNameAr ?? 'بلا اسم'}'
+                            '${customer.isActive ? '' : ' (معطّل)'}',
+                            style: customer.isActive
+                                ? null
+                                : TextStyle(color: context.colors.muted),
+                          ),
                           subtitle: Text(
                             'رقم الزبون: ${customer.customerId}  |  '
                             '${customer.documentType == 'passport' ? 'جواز' : 'هوية'}: '
@@ -395,8 +440,11 @@ class _CustomersListScreenState extends State<CustomersListScreen> {
                               FinExSession.hasPermission('manage_customers')
                               ? Switch(
                                   value: customer.isActive,
-                                  onChanged: (value) =>
-                                      _toggleActive(customer, value),
+                                  onChanged:
+                                      _changing.contains(customer.customerId)
+                                      ? null
+                                      : (value) =>
+                                            _toggleActive(customer, value),
                                 )
                               : const Icon(Icons.chevron_left),
                           onTap: () async {
@@ -1032,7 +1080,8 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
 
   Future<void> _loadCustomers() async {
     try {
-      final customers = await _service.getCustomers(isActive: true);
+      // Also the disabled ones: what they did stays readable.
+      final customers = await _service.getCustomers();
       if (!mounted) return;
       setState(() {
         _customers = customers;
@@ -1237,7 +1286,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
     body: _loadingCustomers
         ? const Center(child: CircularProgressIndicator())
         : _customers.isEmpty
-        ? const Center(child: Text('لا توجد زبائن نشطون لعرض كشوفهم.'))
+        ? const Center(child: Text('لا يوجد زبائن لعرض كشوفهم.'))
         : Column(
             children: [
               Padding(
@@ -1258,7 +1307,8 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
                               value: customer,
                               child: Text(
                                 '${customer.fullNameAr ?? 'بلا اسم'} '
-                                '(#${customer.customerId})',
+                                '(#${customer.customerId})'
+                                '${customer.isActive ? '' : ' (معطّل)'}',
                               ),
                             ),
                           )

@@ -75,7 +75,10 @@ class _CustomerAccountScreenState extends State<CustomerAccountScreen> {
     final picked = await showDialog<CustomerModel>(
       context: context,
       builder: (_) =>
-          CustomerPicker(service: widget.customerService ?? CustomerService()),
+          CustomerPicker(
+            service: widget.customerService ?? CustomerService(),
+            includeInactive: true,
+          ),
     );
     if (picked == null || !mounted) return;
     _customer = picked;
