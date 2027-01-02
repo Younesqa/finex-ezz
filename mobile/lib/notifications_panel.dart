@@ -19,7 +19,8 @@ class NotificationsPanel extends StatelessWidget {
     'transfer_request' || 'transfer_decision' => Icons.send_outlined,
     'closing_request' || 'closing_decision' => Icons.lock_outline,
     'vault_request' ||
-    'vault_decision' => Icons.account_balance_wallet_outlined,
+    'vault_decision' ||
+    'cashbox_deposit' => Icons.account_balance_wallet_outlined,
     'employee_transfer_request' ||
     'employee_transfer_result' => Icons.swap_horiz,
     'attendance_review' || 'attendance_decision' => Icons.schedule_outlined,

@@ -173,6 +173,8 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         CashboxClosingsScreen(service: _closing),
       // The own cashbox, to open it or to count again.
       'cashbox_closing' => CashboxClosingScreen(service: _closing),
+      // Somebody put money into the own cashbox.
+      'cashbox' => const CashboxBalancesScreen(),
       // The employee has no screen for it.
       'employee_transfer' when manager => EmployeeTransfersScreen(
         service: _employeeTransfers,

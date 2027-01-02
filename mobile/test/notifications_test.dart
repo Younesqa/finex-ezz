@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile/approvals_screen.dart';
 import 'package:mobile/attendance_screen.dart';
+import 'package:mobile/cashbox_balances_screen.dart';
 import 'package:mobile/dashboards/manager_dashboard.dart';
 import 'package:mobile/employee_transfers_screen.dart';
 import 'package:mobile/my_attendance_screen.dart';
@@ -214,6 +215,7 @@ void main() {
     (false, 'payout_decision', 'payout_authorization', ApprovalsScreen),
     (true, 'attendance_review', 'attendance', AttendanceScreen),
     (false, 'attendance_decision', 'attendance', MyAttendanceScreen),
+    (false, 'cashbox_deposit', 'cashbox', CashboxBalancesScreen),
     (
       true,
       'password_reset_request',

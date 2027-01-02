@@ -236,10 +236,12 @@ def test_the_texts_name_nobody_and_no_number(desk):  # noqa: F811
     world.correct(record, world.manager, START + timedelta(hours=8))
     world.approve_http(record, world.manager, "8.00")
     world.modify(record, world.manager, "7.50")
-    stored_kinds = world.scalar("SELECT array_agg(DISTINCT notification_type) FROM notifications")
-    assert len(stored_kinds) == 7
+    # The cashboxes of [desk] were filled, and a deposit names its amount (a8c4e6d2f719).
+    others = "FROM notifications WHERE notification_type <> 'cashbox_deposit'"
+    assert world.scalar(f"SELECT count(DISTINCT notification_type) {others}") == 7
+    fixed = world.scalar(f"SELECT string_agg(title || ' ' || message, E'\n') {others}")
+    assert not any(c.isdigit() for c in fixed)
     every = texts(world)
-    assert not any(c.isdigit() for c in every)
     names = world.scalar("""SELECT array_agg(n) FROM (
         SELECT full_name FROM users UNION SELECT username FROM users
         UNION SELECT branch_name FROM branches UNION SELECT full_name_ar FROM customers
